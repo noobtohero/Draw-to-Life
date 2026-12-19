@@ -7,6 +7,7 @@ import { MARKER_HEIGHT, MARKER_WIDTH } from '../src/marker-service.js';
 import { createExperienceFromUpload } from '../src/experience-service.js';
 import { experiencePaths, getExperience } from '../src/experience-store.js';
 import { buildExperience } from '../src/experience-builder.js';
+import { removePaperBackground } from '../src/image-service.js';
 
 const drawingPng = await sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240">
   <rect width="240" height="240" fill="#f4ecd8"/>
@@ -45,6 +46,7 @@ test('buildExperience prepares character, unique marker and target, then marks r
   let compiledMarker = null;
   const fakeTarget = Buffer.from('fake-compiled-target');
   const ready = await buildExperience(record.id, {
+    removeBackground: (source) => removePaperBackground(source),
     compileTarget: async (markerPng) => {
       compiledMarker = markerPng;
       return fakeTarget;
@@ -94,6 +96,7 @@ test('plain paper fails safely and records a readable error', async () => {
   let compileCalls = 0;
   await assert.rejects(
     buildExperience(record.id, {
+      removeBackground: (source) => removePaperBackground(source),
       compileTarget: async () => {
         compileCalls += 1;
         return Buffer.from('target');

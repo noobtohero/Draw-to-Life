@@ -17,9 +17,11 @@
     "compile-target": "node scripts/compile-target.mjs",
     "prepare-character": "node scripts/prepare-character.mjs",
     "make-card": "node scripts/make-card.mjs",
+    "fetch-bg-model": "node scripts/fetch-bg-model.mjs",
     "test": "node --test"
   },
   "dependencies": {
+    "@huggingface/transformers": "4.3.2",
     "dotenv": "^16.4.7",
     "express": "^5.1.0",
     "mind-ar": "1.2.5",

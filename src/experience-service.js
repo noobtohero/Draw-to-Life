@@ -5,6 +5,8 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
 import {
+  AUTO_TRANSPARENT_ALPHA_MAX,
+  AUTO_TRANSPARENT_MIN_FRACTION,
   EXPERIENCE_STATUS,
   MAX_INPUT_PIXELS,
   MAX_SOURCE_DIMENSION,
@@ -19,6 +21,7 @@ import {
 
 const ALLOWED_FORMATS = new Set(['png', 'jpeg']);
 const BG_WHITE = '#ffffff';
+const RGBA_CHANNELS = 4;
 
 export class ExperienceValidationError extends Error {
   constructor(message, statusCode = 422) {
@@ -29,9 +32,11 @@ export class ExperienceValidationError extends Error {
 }
 
 export function parseSourceKind(value) {
-  if (value === undefined || value === null || value === '') return SOURCE_KINDS.paper;
-  if (value === SOURCE_KINDS.paper || value === SOURCE_KINDS.transparent) return value;
-  throw new ExperienceValidationError('Unknown background removal option.');
+  if (value === undefined || value === null || value === '') return SOURCE_KINDS.auto;
+  if (Object.values(SOURCE_KINDS).includes(value)) return value;
+  throw new ExperienceValidationError(
+    'Unknown background option. Use auto, paper or transparent.',
+  );
 }
 
 async function inspectImage(buffer) {
@@ -63,61 +68,92 @@ async function inspectImage(buffer) {
   return metadata;
 }
 
-/**
- * Validates upload bytes and returns the normalized private source PNG.
- * @param {Buffer} buffer
- * @param {'paper'|'transparent'} sourceKind
- */
-export async function normalizeDrawingUpload(buffer, sourceKind) {
-  await inspectImage(buffer);
+function normalizedSizeOptions() {
+  return {
+    width: MAX_SOURCE_DIMENSION,
+    height: MAX_SOURCE_DIMENSION,
+    fit: 'inside',
+    withoutEnlargement: true,
+  };
+}
 
-  if (sourceKind === SOURCE_KINDS.transparent) {
-    const normalized = await sharp(buffer, { limitInputPixels: MAX_INPUT_PIXELS })
-      .rotate()
-      .resize({
-        width: MAX_SOURCE_DIMENSION,
-        height: MAX_SOURCE_DIMENSION,
-        fit: 'inside',
-        withoutEnlargement: true,
-      })
-      .ensureAlpha()
-      .png()
-      .toBuffer();
-    const stats = await sharp(normalized).stats();
-    if (stats.isOpaque) {
-      throw new ExperienceValidationError(
-        'This image has no transparent background. Choose "Remove paper background" or upload a PNG with transparency.',
-      );
-    }
-    return normalized;
-  }
-
+async function renderNormalizedRgba(buffer) {
   return sharp(buffer, { limitInputPixels: MAX_INPUT_PIXELS })
     .rotate()
-    .resize({
-      width: MAX_SOURCE_DIMENSION,
-      height: MAX_SOURCE_DIMENSION,
-      fit: 'inside',
-      withoutEnlargement: true,
-    })
-    .flatten({ background: BG_WHITE })
+    .resize(normalizedSizeOptions())
+    .ensureAlpha()
     .png()
     .toBuffer();
 }
 
-export async function createExperienceFromUpload({ buffer, sourceKind = SOURCE_KINDS.paper }) {
-  const kind = parseSourceKind(sourceKind);
-  const normalized = await normalizeDrawingUpload(buffer, kind);
+// Detects real transparency without trusting the file extension or MIME type.
+async function hasUsefulTransparency(pngBuffer) {
+  const metadata = await sharp(pngBuffer).metadata();
+  if (!metadata.hasAlpha) return false;
+  const stats = await sharp(pngBuffer).stats();
+  if (stats.isOpaque) return false;
+  const { data, info } = await sharp(pngBuffer).raw().toBuffer({ resolveWithObject: true });
+  let transparentPixels = 0;
+  const pixelCount = info.width * info.height;
+  for (let i = 0; i < pixelCount; i += 1) {
+    if (data[i * RGBA_CHANNELS + 3] < AUTO_TRANSPARENT_ALPHA_MAX) transparentPixels += 1;
+  }
+  return transparentPixels / pixelCount >= AUTO_TRANSPARENT_MIN_FRACTION;
+}
+
+/**
+ * Validates uploaded drawing bytes and normalizes them into a stored PNG.
+ * In "auto" mode transparency is detected from pixels: prepared transparent
+ * PNGs keep their alpha channel, opaque images are treated as paper drawings.
+ * @param {Buffer} buffer
+ * @param {'auto'|'paper'|'transparent'} sourceKind
+ * @returns {Promise<{buffer: Buffer, sourceKind: 'paper'|'transparent'}>}
+ */
+export async function normalizeDrawingUpload(buffer, sourceKind) {
+  const requestedKind = parseSourceKind(sourceKind);
+  await inspectImage(buffer);
+
+  if (requestedKind === SOURCE_KINDS.transparent) {
+    const normalized = await renderNormalizedRgba(buffer);
+    const stats = await sharp(normalized).stats();
+    if (stats.isOpaque) {
+      throw new ExperienceValidationError(
+        'This image has no transparent background. Upload a PNG with transparency, or let background removal handle it automatically.',
+      );
+    }
+    return { buffer: normalized, sourceKind: SOURCE_KINDS.transparent };
+  }
+
+  if (requestedKind === SOURCE_KINDS.auto) {
+    const normalized = await renderNormalizedRgba(buffer);
+    if (await hasUsefulTransparency(normalized)) {
+      return { buffer: normalized, sourceKind: SOURCE_KINDS.transparent };
+    }
+    const flattened = await sharp(normalized).flatten({ background: BG_WHITE }).png().toBuffer();
+    return { buffer: flattened, sourceKind: SOURCE_KINDS.paper };
+  }
+
+  const flattened = await sharp(buffer, { limitInputPixels: MAX_INPUT_PIXELS })
+    .rotate()
+    .resize(normalizedSizeOptions())
+    .flatten({ background: BG_WHITE })
+    .png()
+    .toBuffer();
+  return { buffer: flattened, sourceKind: SOURCE_KINDS.paper };
+}
+
+export async function createExperienceFromUpload({ buffer, sourceKind = SOURCE_KINDS.auto }) {
+  const normalized = await normalizeDrawingUpload(buffer, sourceKind);
   const id = generateExperienceId();
   const { drawing } = experiencePaths(id);
   await mkdir(path.dirname(drawing), { recursive: true });
-  await writeFile(drawing, normalized);
+  await writeFile(drawing, normalized.buffer);
 
   const now = new Date().toISOString();
   const record = {
     id,
     status: EXPERIENCE_STATUS.uploaded,
-    sourceKind: kind,
+    sourceKind: normalized.sourceKind,
     createdAt: now,
     updatedAt: now,
     targetAspect: null,

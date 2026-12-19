@@ -4,6 +4,12 @@ const POLL_INTERVAL_MS = 1500;
 // ~30 minutes at 1.5 s: covers waiting behind the capped build queue as well as
 // unusually slow compiles without leaving the user on a spinner forever.
 const MAX_POLL_ATTEMPTS = 1200;
+// First mobile run downloads the quantized model (~44 MB); later runs use the
+// browser Cache API. Fall back to server-side processing after this wait.
+const CLIENT_ML_TIMEOUT_MS = 120_000;
+const CLIENT_TRANSPARENCY_ALPHA_MAX = 250;
+const CLIENT_TRANSPARENCY_MIN_FRACTION = 0.01;
+const PROCESSING_DETAIL = 'Removing the background, generating a unique marker, and compiling the AR target. This usually takes 20–60 seconds.';
 
 const elements = {
   form: document.getElementById('upload-form'),
@@ -28,6 +34,128 @@ let selectedFile = null;
 let previewUrl = null;
 let pollTimer = null;
 let pollAttempts = 0;
+
+// --- Client-side background removal (best effort) ----------------------------
+let bgWorker = null;
+let bgRequestId = 1;
+const bgPending = new Map();
+
+function failPendingBackgroundRequests(message) {
+  for (const pending of bgPending.values()) {
+    clearTimeout(pending.timer);
+    pending.reject(new Error(message));
+  }
+  bgPending.clear();
+  if (bgWorker) bgWorker.terminate();
+  bgWorker = null;
+}
+
+function getBackgroundWorker() {
+  if (bgWorker) return bgWorker;
+  bgWorker = new Worker('/js/bg-worker.js', { type: 'module' });
+  bgWorker.addEventListener('message', (event) => {
+    const pending = bgPending.get(event.data?.id);
+    if (!pending) return;
+    bgPending.delete(event.data.id);
+    clearTimeout(pending.timer);
+    if (event.data.ok) pending.resolve(event.data);
+    else pending.reject(new Error(event.data.error || 'Background removal failed.'));
+  });
+  bgWorker.addEventListener('error', (event) => {
+    console.warn('Background worker failed', event.message);
+    failPendingBackgroundRequests(event.message || 'Background worker failed.');
+  });
+  return bgWorker;
+}
+
+function removeBackgroundInBrowser(file) {
+  return new Promise((resolve, reject) => {
+    const id = bgRequestId;
+    bgRequestId += 1;
+    // Keep the service responsive if the CDN or model download stalls.
+    const timer = setTimeout(() => {
+      bgPending.delete(id);
+      reject(new Error('On-device background removal timed out.'));
+    }, CLIENT_ML_TIMEOUT_MS);
+    bgPending.set(id, { resolve, reject, timer });
+    void file.arrayBuffer().then((buffer) => {
+      getBackgroundWorker().postMessage({ id, buffer, mime: file.type }, [buffer]);
+    }).catch((error) => {
+      const pending = bgPending.get(id);
+      if (!pending) return;
+      clearTimeout(pending.timer);
+      bgPending.delete(id);
+      reject(error);
+    });
+  });
+}
+
+async function rgbaToPngBlob(width, height, buffer) {
+  const pixels = new Uint8ClampedArray(buffer);
+  const imageData = new ImageData(pixels, width, height);
+  if (typeof OffscreenCanvas !== 'undefined') {
+    const canvas = new OffscreenCanvas(width, height);
+    canvas.getContext('2d').putImageData(imageData, 0, 0);
+    return canvas.convertToBlob({ type: 'image/png' });
+  }
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  canvas.getContext('2d').putImageData(imageData, 0, 0);
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (blob) resolve(blob);
+      else reject(new Error('Could not encode the transparent PNG.'));
+    }, 'image/png');
+  });
+}
+
+async function fileHasUsefulTransparency(file) {
+  if (file.type === 'image/jpeg') return false;
+  if (typeof createImageBitmap !== 'function') return false;
+  const bitmap = await createImageBitmap(file);
+  try {
+    const maxSide = 512;
+    const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
+    const width = Math.max(1, Math.round(bitmap.width * scale));
+    const height = Math.max(1, Math.round(bitmap.height * scale));
+    let data;
+    const canvas = typeof OffscreenCanvas !== 'undefined'
+      ? new OffscreenCanvas(width, height)
+      : Object.assign(document.createElement('canvas'), { width, height });
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(bitmap, 0, 0, width, height);
+    data = ctx.getImageData(0, 0, width, height).data;
+    let transparent = 0;
+    const pixelCount = width * height;
+    for (let i = 0; i < pixelCount; i += 1) {
+      if (data[i * 4 + 3] < CLIENT_TRANSPARENCY_ALPHA_MAX) transparent += 1;
+    }
+    return transparent / pixelCount >= CLIENT_TRANSPARENCY_MIN_FRACTION;
+  } finally {
+    bitmap.close?.();
+  }
+}
+
+async function removeBackgroundOnClient(file, onStage) {
+  if (typeof Worker === 'undefined' || typeof WebAssembly === 'undefined') return file;
+  try {
+    if (await fileHasUsefulTransparency(file)) return file;
+  } catch (error) {
+    console.warn('Could not inspect transparency; trying on-device removal anyway.', error);
+  }
+  onStage?.();
+  try {
+    const result = await removeBackgroundInBrowser(file);
+    const blob = await rgbaToPngBlob(result.width, result.height, result.data);
+    if (blob.size > MAX_UPLOAD_BYTES) return file;
+    return new File([blob], 'drawing.png', { type: 'image/png' });
+  } catch (error) {
+    // Server-side ML + paper heuristic still handle the original upload.
+    console.warn('On-device background removal failed; uploading original.', error);
+    return file;
+  }
+}
 
 function formatBytes(bytes) {
   if (bytes < 1024) return `${bytes} B`;
@@ -64,8 +192,6 @@ function resetForm() {
   clearError();
   elements.submit.disabled = true;
   elements.submit.textContent = 'Prepare my experience';
-  const paperOption = elements.form.querySelector('input[name="sourceKind"][value="paper"]');
-  if (paperOption) paperOption.checked = true;
   elements.form.hidden = false;
   elements.progressPanel.hidden = true;
   elements.resultPanel.hidden = true;
@@ -104,11 +230,11 @@ function selectFile(file) {
   elements.submit.disabled = false;
 }
 
-function showProgress() {
+function showProgress(title = 'Preparing your experience…', detail = PROCESSING_DETAIL) {
   elements.form.hidden = true;
   elements.resultPanel.hidden = true;
-  elements.progressTitle.textContent = 'Preparing your experience…';
-  elements.progressDetail.textContent = 'Removing the paper background, generating a unique marker, and compiling the AR target. This usually takes 20–60 seconds.';
+  elements.progressTitle.textContent = title;
+  elements.progressDetail.textContent = detail;
   elements.progressPanel.hidden = false;
 }
 
@@ -190,14 +316,20 @@ elements.form.addEventListener('submit', async (event) => {
   if (!selectedFile) return;
   clearError();
   elements.submit.disabled = true;
-  elements.submit.textContent = 'Uploading…';
-
-  const formData = new FormData();
-  formData.append('drawing', selectedFile, selectedFile.name);
-  const sourceKind = elements.form.querySelector('input[name="sourceKind"]:checked')?.value ?? 'paper';
-  formData.append('sourceKind', sourceKind);
+  elements.submit.textContent = 'Processing…';
 
   try {
+    const uploadFile = await removeBackgroundOnClient(selectedFile, () => {
+      showProgress(
+        'Removing the background…',
+        'Processing on your device. The first time downloads the AI model (about 44 MB) into your browser cache; later drawings reuse it.',
+      );
+    });
+
+    showProgress('Preparing your experience…', 'Uploading your drawing and starting preparation…');
+    const formData = new FormData();
+    formData.append('drawing', uploadFile, uploadFile.name);
+
     const response = await fetch('/api/experiences', { method: 'POST', body: formData });
     const body = await response.json().catch(() => ({}));
     if (!response.ok) {
@@ -208,6 +340,7 @@ elements.form.addEventListener('submit', async (event) => {
     const statusUrl = body.statusUrl ?? `/api/experiences/${body.id}`;
     await pollExperience(statusUrl);
   } catch (error) {
+    elements.progressPanel.hidden = true;
     elements.form.hidden = false;
     elements.submit.disabled = false;
     elements.submit.textContent = 'Prepare my experience';

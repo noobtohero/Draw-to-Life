@@ -9,7 +9,7 @@ import { loadImage } from 'canvas';
 import { OfflineCompiler } from 'mind-ar/src/image-target/offline-compiler.js';
 import { EXPERIENCE_STATUS, SOURCE_KINDS } from './config.js';
 import { experiencePaths, getExperience, updateExperience } from './experience-store.js';
-import { removePaperBackground } from './image-service.js';
+import { removeBackgroundForExperience } from './background-removal.js';
 import { createMarkerPng, markerLabelFromId, markerSeedFromId } from './marker-service.js';
 
 const GENERIC_PREPARE_ERROR = 'We could not prepare this drawing. Please try uploading it again.';
@@ -38,7 +38,11 @@ export async function compileMarkerTarget(markerPng, onProgress) {
   return Buffer.from(compiler.exportData());
 }
 
-export async function buildExperience(id, { onProgress, compileTarget = compileMarkerTarget } = {}) {
+export async function buildExperience(id, {
+  onProgress,
+  compileTarget = compileMarkerTarget,
+  removeBackground = removeBackgroundForExperience,
+} = {}) {
   const record = await getExperience(id);
   if (!record) throw new Error('Experience not found');
   const paths = experiencePaths(id);
@@ -52,7 +56,7 @@ export async function buildExperience(id, { onProgress, compileTarget = compileM
     if (record.sourceKind === SOURCE_KINDS.transparent) {
       characterBuffer = source;
     } else {
-      ({ buffer: characterBuffer } = await removePaperBackground(source));
+      ({ buffer: characterBuffer } = await removeBackground(source));
     }
     await mkdir(path.dirname(paths.character), { recursive: true });
     await writeFile(paths.character, characterBuffer);

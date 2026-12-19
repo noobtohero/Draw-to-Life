@@ -89,9 +89,36 @@ export const EXPERIENCE_STATUS = Object.freeze({
   failed: 'failed',
 });
 export const SOURCE_KINDS = Object.freeze({
-  paper: 'paper', // photo/scan on plain paper; background removal heuristic runs
-  transparent: 'transparent', // already-prepared transparent PNG
+  auto: 'auto', // detect transparency at upload; opaque images use background removal
+  paper: 'paper', // always remove the paper background during preparation
+  transparent: 'transparent', // already-prepared transparent PNG; kept as-is
 });
+
+// --- Automatic background handling -------------------------------------------
+// Uploaded PNG/JPEGs are detected as transparent PNGs when at least this share
+// of pixels is not fully opaque; everything else is treated as paper.
+export const AUTO_TRANSPARENT_ALPHA_MAX = 250;
+export const AUTO_TRANSPARENT_MIN_FRACTION = 0.01;
+
+// Opaque uploads use ML segmentation first (when available), then fall back to
+// the deterministic paper heuristic. Env override: auto | ml | heuristic.
+export const BACKGROUND_REMOVAL_MODES = Object.freeze({
+  auto: 'auto',
+  ml: 'ml',
+  heuristic: 'heuristic',
+});
+export const BACKGROUND_REMOVAL_MODE = BACKGROUND_REMOVAL_MODES[
+  process.env.BACKGROUND_REMOVAL ?? BACKGROUND_REMOVAL_MODES.auto
+];
+export const MODELS_DIR = path.join(STORAGE_DIR, 'models');
+// ISNet general-use, weight-only int8 ONNX (MIT). First use downloads ~44 MB
+// into MODELS_DIR; model inference runs on CPU in the build child process.
+export const ML_BACKGROUND_MODEL_ID = 'xrds/isnet-general-onnx-int8';
+export const ML_BACKGROUND_MODEL_DTYPE = 'q8';
+export const ML_INFERENCE_TIMEOUT_MS = 120_000;
+// Reject masks that look empty or cover the whole page (segmentation failure).
+export const ML_MIN_FOREGROUND_FRACTION = 0.005;
+export const ML_MAX_FOREGROUND_FRACTION = 0.995;
 
 // Background compilation runs in a child process, one at a time, so mind-ar's
 // pure-JS feature extraction never blocks HTTP requests.

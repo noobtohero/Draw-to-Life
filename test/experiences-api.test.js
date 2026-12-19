@@ -149,7 +149,7 @@ test('upload validation rejects missing, unsupported and oversized files', async
 
   const badKind = await postExperience(drawingForm({ sourceKind: 'magic' }));
   assert.equal(badKind.response.status, 422);
-  assert.match(badKind.body.error, /Unknown background removal option/);
+  assert.match(badKind.body.error, /Unknown background option/);
 
   const oversized = await postExperience(drawingForm({ buffer: Buffer.alloc(MAX_UPLOAD_BYTES + 1, 1) }));
   assert.equal(oversized.response.status, 413);
@@ -203,10 +203,14 @@ test('upload and sample pages are served', async () => {
   assert.equal(uploadPage.status, 200);
   const html = await uploadPage.text();
   assert.match(html, /id="upload-form"/);
-  assert.match(html, /name="sourceKind"/);
+  assert.doesNotMatch(html, /name="sourceKind"/);
 
   const uploadScript = await fetch(`${baseUrl}/js/upload.js`);
   assert.equal(uploadScript.status, 200);
+
+  const worker = await fetch(`${baseUrl}/js/bg-worker.js`);
+  assert.equal(worker.status, 200);
+  assert.match(await worker.text(), /background-removal/);
 
   const landing = await fetch(`${baseUrl}/`);
   assert.match(await landing.text(), /href="\/upload"/);

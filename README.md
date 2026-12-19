@@ -34,8 +34,9 @@ as-is. To regenerate them:
 | `npm run make-sample-drawing` | Draws the stand-in paper drawing → `assets/drawings/sample-dino.png` |
 | `npm run prepare-character` | Removes the paper background → `storage/characters/dino.png` |
 | `npm run make-card -- --url <launch-url>` | Builds the A6 300 DPI printable PNG → `storage/cards/marker-card.png` |
+| `npm run fetch-bg-model` | Downloads/caches the ML background-removal model into `storage/models/` (gitignored) |
 | `npm run dev:https` | Serves the app over HTTPS on the LAN with a self-signed certificate (phone testing) |
-| `npm test` | Runs the Node test suite (37 tests) |
+| `npm test` | Runs the Node test suite (42 tests) |
 
 The `canvas` override exists because `mind-ar@1.2.5` declares `canvas@^2`, which has no prebuilt
 binaries for Node 22 on Windows; its Node compiler only uses `createCanvas`/`loadImage`, which are
@@ -43,14 +44,23 @@ compatible with `canvas@3`.
 
 ## How a user experience works
 
-1. **Upload** — `GET /upload` is a mobile-first page (file picker / camera, preview, background
-   option, progress and result panels). `POST /api/experiences` accepts `multipart/form-data` with
-   one `drawing` file and optional `sourceKind`:
-   - `paper` (default): a photo or scan of a drawing on plain paper. The upload is auto-rotated,
-     flattened onto white, capped at 1600px and stored as a private PNG. Background removal runs
-     during preparation.
-   - `transparent`: an already-prepared transparent PNG. Opaque images are rejected with a
-     readable message. The normalized transparent PNG is used as the character directly.
+1. **Upload** — `GET /upload` is a mobile-first page (file picker / camera, preview, progress and
+   result panels; the user does not choose background options). `POST /api/experiences` accepts
+   `multipart/form-data` with one `drawing` file; optional `sourceKind` (`auto`, `paper`,
+   `transparent`) remains for API compatibility/debugging:
+   - **On-device ML first (browser):** for opaque JPEG/PNG uploads the page runs ISNet background
+     removal in a module Web Worker (`public/js/bg-worker.js`) using a pinned
+     `@huggingface/transformers` browser bundle from jsDelivr. The quantized model (`q8`, ~44 MB)
+     and ONNX Runtime WASM are cached in the browser Cache API (`transformers-cache`), so later
+     drawings reuse them. If the worker/CDN/model fails or takes longer than 120 s, the page
+     silently uploads the original image and the server handles removal.
+   - `auto` (default): pixels decide. A PNG with real transparency (at least 1% of pixels not
+     fully opaque after normalization) is treated as prepared transparent art and keeps its alpha;
+     JPEGs and opaque PNGs are treated as paper drawings. The upload is auto-rotated, capped at
+     1600px and stored as a private PNG. Transparent PNGs are used as the character directly;
+     opaque drawings go through background removal during preparation.
+   - `paper`: force the paper-drawing path (always flattens and runs background removal).
+   - `transparent`: force the prepared-PNG path; opaque images return a readable 422 error.
 2. **Validation** — only PNG/JPEG bytes that `sharp` can decode are accepted: 12 MB upload limit,
    40,000,000 pixel cap (decompression-bomb guard), minimum 32px per side, animated images
    rejected. Failures return 4xx JSON with a readable `error`; uploads are rate-limited per client
@@ -64,8 +74,14 @@ compatible with `canvas@3`.
    `uploaded → preparing → ready` (or `failed` with a user-safe `error`). Pending records are
    re-queued automatically when the server starts.
    The build:
-   - removes the paper background (`src/image-service.js` heuristic) or keeps the transparent
-     upload, writing `storage/characters/<id>.png`;
+   - for paper drawings, runs **ML background removal first** (`src/ml-background-removal.js`:
+     ISNet general-use int8 ONNX via `@huggingface/transformers` + `onnxruntime-node`, CPU
+     inference in the same build child process) and crops the result to the character with
+     transparent padding. If the model is unavailable, times out, or returns an empty/nearly-full
+     mask, it automatically falls back to the deterministic paper-colour heuristic
+     (`src/image-service.js`). Mode override: `BACKGROUND_REMOVAL=auto|ml|heuristic` (default
+     `auto`). Transparent uploads skip removal and keep the normalized PNG;
+   - writes the transparent character to `storage/characters/<id>.png`;
    - deterministically generates a unique high-feature 1200×800 marker PNG seeded from the
      experience ID (`src/marker-service.js`), written to `storage/markers/<id>.png`;
    - compiles that marker with MindAR `OfflineCompiler` into `storage/targets/<id>.mind`.
@@ -87,9 +103,20 @@ compatible with `canvas@3`.
 - **The tracking target is a unique generated marker per experience**, not the user's drawing
   itself. This keeps tracking reliable regardless of drawing quality and lets any drawing become
   the animated character.
-- **Background removal is a heuristic** (paper-colour flood fill from the border). Photos with
-  shadows, gradients, textured or coloured paper can leave halos or erase light strokes; the UI
-  offers the **transparent PNG** fallback for prepared art. No ML segmentation is included.
+- **Background removal is automatic and tries the client first**: opaque images are processed on
+  the device in a Web Worker when the browser supports module workers/WASM; the ML model and ONNX
+  Runtime files are cached in the browser Cache API. If anything client-side fails, the original
+  upload goes to the server, which uses its own ISNet ML model first and the paper-colour
+  flood-fill heuristic as a deterministic fallback. Server model weights
+  (`xrds/isnet-general-onnx-int8`, MIT, ~44 MB) live in `storage/models/` (gitignored); run
+  `npm run fetch-bg-model` or let a server-side paper build fetch them. The client worker loads
+  transformers.js from jsDelivr and model weights from Hugging Face (both pinned) but image
+  pixels are processed locally and never sent to those hosts. Transparent PNGs are detected from
+  alpha pixels and skip both ML paths. Shadows, textured or coloured paper can still leave halos
+  or erase thin strokes.
+- **On-device ML is best effort:** iOS Safari/WASM performance depends on the device (first run
+  downloads ~44 MB from jsDelivr/Hugging Face and caches it); failures fall back to the server
+  automatically. Uploads of already-transparent PNGs skip ML completely.
 - **Preparation is asynchronous and single-instance.** The queue lives in process memory and
   records/assets live on local disk; it is designed for the single Plesk Node instance, not
   horizontally scaled servers. Real compiles take roughly 30–45 seconds each.
@@ -208,8 +235,9 @@ How the paper-removal heuristic works (`src/image-service.js`):
    transparent padding.
 
 **Limitations:** shadows, gradients, textured or coloured paper can leave halos or erase parts of
-light drawings. On the upload page, choose **My PNG is already transparent** to skip the heuristic
-for a prepared transparent PNG.
+light drawings. On the upload page no option is needed: transparent PNGs are detected and kept,
+and opaque drawings try the ML model first with this heuristic as fallback. The CLIs above remain
+available for tuning.
 
 ## AR behaviour
 
@@ -259,7 +287,10 @@ package.json                ESM, Node >=22; canvas override for MindAR's Node co
 server.cjs                  Plesk/Passenger CommonJS startup wrapper (imports server.js)
 server.js                   Express 5 app: routes, upload API, card cache, static mounts, recovery
 src/config.js               Paths, env, limits, tuning constants (no magic values in logic)
-src/image-service.js        Paper-background removal (sharp)
+src/image-service.js        Paper-background removal heuristic (sharp)
+src/character-crop.js       RGBA alpha-bound crop/padding + mask quality checks
+src/ml-background-removal.js ISNet ONNX background removal via transformers.js
+src/background-removal.js   Auto mode: ML first, heuristic fallback
 src/marker-service.js       Deterministic high-feature marker SVG/PNG generator
 src/experience-store.js     Atomic JSON store, opaque IDs, per-experience paths
 src/experience-service.js   Upload validation/normalization and public status payloads
@@ -267,12 +298,13 @@ src/experience-builder.js   Character + marker + MindAR target build pipeline
 src/experience-queue.js     Serial child-process build queue and startup recovery
 src/qr-service.js           QR PNG generation (qrcode)
 src/card-service.js         Card layout + PNG composition (sharp)
-public/                     Landing, upload and AR pages, CSS, ar.js, upload.js, animation.js
+public/                     Landing, upload and AR pages, CSS, ar.js, upload.js, bg-worker.js,
+                            animation.js
 assets/                     Sample marker source image, sample drawing
 storage/                    Runtime uploads/targets/characters/markers/cards/experiences (gitignored
                             except Phase 1 sample files)
 scripts/                    make-marker, compile-target, make-sample-drawing, prepare-character,
-                            make-card, build-experience, dev-https
+                            make-card, build-experience, fetch-bg-model, dev-https
 test/                       node:test suites
 ```
 
@@ -281,22 +313,35 @@ test/                       node:test suites
 - **Phase 1 human test:** passed on a real iPhone (2026-12-19) after deployment — QR scan, camera
   permission, marker tracking, idle bounce and tap-to-jump were confirmed. The tap fix
   (MindAR CSS3D overlay no longer swallows pointer events) is live on production.
-- `npm test` — 37 tests pass: animation state machine, paper removal on synthetic images, card
+- `npm test` — 42 tests pass: animation state machine, paper removal on synthetic images, card
   layout and 300 DPI output, compiled target format/aspect, marker determinism (default marker
-  byte-identical to the committed sample), upload validation, experience store/paths, build
-  pipeline (fake compiler), HTTP API states, per-origin card rendering, rate limiting and asset
-  serving.
-- `npm audit --omit=dev` — 0 vulnerabilities (sharp 0.35.6, mindar 1.2.5, multer added).
+  byte-identical to the committed sample), upload validation (auto transparency detection,
+  forced paper/transparent modes), experience store/paths, build pipeline (fake compiler), ML
+  selection/fallback and crop rules (fake segmenter, no model download in tests), HTTP API
+  states, per-origin card rendering, rate limiting and asset serving.
+- `npm audit --omit=dev` — re-checked after adding `@huggingface/transformers@4.3.2` (with
+  `onnxruntime-node`).
+- **Local ML check:** `npm run fetch-bg-model` cached `xrds/isnet-general-onnx-int8` (q8) in
+  `storage/models/`; removing the background from `assets/drawings/sample-dino.png` via the ML
+  path took ~5.5 s and produced a trimmed transparent character PNG.
 - **Local real compile:** uploading `assets/drawings/sample-dino.png` via `POST /api/experiences`
-  produced a real 1200×800 marker, character and `.mind` target in ~40 seconds; status progressed
-  `uploaded → preparing → ready`, the card PNG was served and its QR decoded to the expected
-  `/ar/<id>` URL.
+  produced a real 1200×800 marker, character and `.mind` target in ~40–60 seconds; status
+  progressed `uploaded → preparing → ready`, the card PNG was served and its QR decoded to the
+  expected `/ar/<id>` URL.
 - **Local browser checks (Chromium):** the upload page flow (file pick, preview, submit, progress,
-  result panel with card and links) worked with no console errors; a generated experience's AR
-  page loaded its own compiled target with a fake camera showing the generated marker, reached
-  tracking, and a synthetic tap reached the AR canvas with no console errors.
-- **Production deploy:** Plesk auto-deploy from `main` was verified for Phase 1. Per-experience
-  upload/compile on Plesk is verified after each deploy per the report accompanying this change.
-- **Not yet verified on a real phone:** the Phase 2 upload flow end-to-end on iPhone, printed
-  per-experience card tracking under real lighting/paper conditions. Those are the remaining
-  manual checks.
+  result panel with card and links) worked with no console errors; on-device background removal
+  via `/js/bg-worker.js` produced a transparent PNG (server recorded `sourceKind: "transparent"`,
+  compiled in ~45 s), the browser Cache API contained the model/WASM entries under
+  `transformers-cache`, and a second upload reused the cache (~13 s on-device). A generated
+  experience's AR page loaded its own compiled target with a fake camera showing the generated
+  marker, reached tracking, and a synthetic tap reached the AR canvas with no console errors.
+  Server-side ML path was also verified directly on the sample drawing (~5.5 s after warm-up).
+- **Production deploy:** Plesk auto-deploy from `main` was verified for Phase 1. Phase 2 with ML
+  background removal needs a post-deploy check: the first opaque-drawing build must be able to
+  download/cache the ~44 MB model into `storage/models/` (or run `npm run fetch-bg-model` on the
+  server); otherwise it falls back to the heuristic automatically. Per-experience upload/compile
+  on Plesk is verified after each deploy per the report accompanying this change.
+- **Not yet verified on a real phone:** the Phase 2 upload flow end-to-end on iPhone (including
+  on-device WASM background removal + browser cache on iOS Safari), printed per-experience card
+  tracking under real lighting/paper conditions, and real-photo background quality on production
+  hardware. Those are the remaining manual checks.

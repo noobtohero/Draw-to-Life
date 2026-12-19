@@ -13,8 +13,9 @@
       <p class="eyebrow">Draw to Life · New experience</p>
       <h1>Bring your drawing to life</h1>
       <p class="lede">
-        Upload a photo or scan of a drawing on plain paper. We remove the paper, prepare your
-        character, generate a unique tracking marker, and build a printable card with its own QR code.
+        Upload a photo or scan of a drawing on plain paper, or a prepared transparent PNG. The
+        background is handled automatically: we remove paper, prepare your character, generate a
+        unique tracking marker, and build a printable card with its own QR code.
       </p>
 
       <form id="upload-form" class="upload-form" novalidate>
@@ -29,23 +30,11 @@
         </figure>
         <p id="file-meta" class="fineprint file-meta" hidden></p>
 
-        <fieldset class="fieldset">
-          <legend>Background</legend>
-          <label class="choice">
-            <input type="radio" name="sourceKind" value="paper" checked />
-            <span>
-              <strong>Remove paper background</strong>
-              <span class="choice-hint">For a photo or scan of a drawing on plain paper</span>
-            </span>
-          </label>
-          <label class="choice">
-            <input type="radio" name="sourceKind" value="transparent" />
-            <span>
-              <strong>My PNG is already transparent</strong>
-              <span class="choice-hint">Keep the existing transparent background</span>
-            </span>
-          </label>
-        </fieldset>
+        <p class="fineprint">
+          Transparent PNGs keep their transparency. Photos and opaque PNGs on plain paper have the
+          background removed automatically: on your device with a cached AI model when supported,
+          otherwise on the server (AI with a paper-colour fallback).
+        </p>
 
         <p id="upload-error" class="form-message-error" role="alert" hidden></p>
         <button id="upload-submit" class="button button-primary" type="submit" disabled>
@@ -57,8 +46,8 @@
         <div class="spinner" aria-hidden="true"></div>
         <h2 id="progress-title">Preparing your experience…</h2>
         <p id="progress-detail">
-          Removing the paper background, generating a unique marker, and compiling the AR target.
-          This usually takes 20–60 seconds.
+          Removing the background, generating a unique marker, and compiling the AR target. This
+          usually takes 20–60 seconds.
         </p>
       </section>
 
@@ -77,6 +66,7 @@
         </div>
         <p class="fineprint">
           The QR code points to this site. Your camera feed stays on your phone and is never uploaded.
+          Background removal runs on your device when supported; the AI model is cached in your browser.
         </p>
         <button id="start-over" class="button button-secondary" type="button">Prepare another drawing</button>
       </section>
