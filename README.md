@@ -47,7 +47,7 @@ as-is. To regenerate them:
 The upload result panel shows a **Create AI animation** button only when `OPENROUTER_API_KEY` is
 configured. Clicking it explicitly sends the processed character PNG to OpenRouter for a vision
 LLM motion plan and an animated transparent GIF (6 frames, 180 ms/frame by default); the server
-decodes it into 512px-class PNG frames for AR. If the key is missing or anything fails, the button
+decodes it into 512px-class transparent WebP frames for AR. If the key is missing or anything fails, the button
 is hidden / the static character with built-in bounce and tap-jump keeps working.
 
 | Env var | Default | Purpose |
@@ -141,10 +141,10 @@ compatible with `canvas@3`.
    - calls OpenRouter `/api/v1/images` with the same character as `input_references`, requesting
      an animated GIF (`output_format: gif`, `background: transparent`, 6 frames, 180 ms/frame,
      quality from env) with `provider.data_collection: deny`;
-   - decodes the GIF with `sharp` into normalized transparent PNG frames (≤512px), verifies every
-     frame has alpha/foreground, and atomically writes `storage/animations/<id>/frame-N.png` +
-     `manifest.json` (versioned manifest); failures are stored as a safe `animationError` and the
-     main experience stays `ready`.
+   - decodes the GIF with `sharp` into normalized transparent WebP frames (≤512px, quality 82 /
+     alpha 92), verifies every frame has alpha/foreground, and atomically writes
+     `storage/animations/<id>/frame-N.webp` + `manifest.json` (versioned manifest); failures are
+     stored as a safe `animationError` and the main experience stays `ready`.
    `GET /api/ar/:id` adds an `animation` manifest (`fps`, `frameDurationMs`, `width`, `height`,
    versioned frame URLs) when ready. The AR page preloads those textures and loops them on the
    standing character; tap-to-jump and the built-in bounce remain the same physics/fallback. If
@@ -358,7 +358,7 @@ Three.js is pinned to `0.152.2` because `mindar@1.2.5` uses `sRGBEncoding` /
 | `GET` | `/api/config` | Public runtime flags: `backgroundRemoval` mode, client ML flag, `aiAnimationEnabled` |
 | `POST` | `/api/experiences/:id/animate` | Queue an optional AI idle animation (202 queued; 409 if not ready/already ready; 503 if disabled) |
 | `GET` | `/api/experiences/:id/animation` | AI animation status/error or versioned frame URLs when ready |
-| `GET` | `/media/animations/:id/frame-N.png` | Generated transparent animation frames (static, versioned by query) |
+| `GET` | `/media/animations/:id/frame-N.webp` | Generated transparent animation frames (static, versioned by query; legacy `.png` frames still served) |
 
 Static mounts expose `public/`, `assets/`, compiled targets (`/media/targets`), prepared characters
 (`/media/characters`) and browser vendor modules (`/vendor/three`, `/vendor/three-addons`,
@@ -397,6 +397,20 @@ scripts/                    make-marker, compile-target, make-sample-drawing, pr
 test/                       node:test suites + animated GIF test fixture
 ```
 
+## Phase 3 status (polish & testing)
+
+- **Loading/scanning/lost/error UI:** done and exercised in Chromium (fake camera), including
+  tracking-lost hint, camera error copy, retry, and AI-animation status/fallback UI.
+- **Size/loading optimization:** done (compression middleware, modulepreload, WebP animation
+  frames, bounded dimensions, vendor immutable caching).
+- **Print/tracking mechanics:** automated checks cover exact target aspect ratio, 300 DPI card
+  dims, QR decode from the rendered card, and standing-rig tracking under an oblique fake camera.
+- **HTTPS deployment:** live on Plesk at `https://ar.noobtohero.com`.
+- **Remaining manual device gate:** end-to-end Phase 2/3 workflow on a physical Android Chrome and
+  iPhone Safari (upload → print card → scan QR → flat-card standing character → AI animation
+  button + tap jump → tracking lost/return under real lighting). Phase 1 iPhone tracking passed;
+  Phase 2/3 real-device passes are still pending user testing.
+
 ## Verification status
 
 - **Phase 1 human test:** passed on a real iPhone (2026-12-19) after deployment — QR scan, camera
@@ -405,13 +419,17 @@ test/                       node:test suites + animated GIF test fixture
 - `npm test` — 61 tests pass: animation state machine, AR standing placement/billboard yaw
   helpers, theme extraction (accent/secondary, transparency, grayscale fallback, color mixing), themed
   marker/artwork determinism (default sample artwork byte-identical to the committed file),
-  character-in-artwork pixel check, trading-card layout and unified artwork pixel check, 300 DPI
-  output, compiled target format/aspect, upload validation (auto transparency detection,
-  forced paper/transparent modes), experience store/paths, build pipeline (fake compiler), ML
-  selection/fallback and crop rules (fake segmenter, no model download in tests), HTTP API
-  states, per-origin card rendering, rate limiting and asset serving, OpenRouter client request
-  shapes/error mapping (mocked), GIF frame decoding/validation, animation pipeline statuses and
-  animation API manifest/fallback/disabled cases.
+  character-in-artwork pixel check, trading-card layout and unified artwork pixel check plus
+  QR decode from the rendered 300 DPI card, 300 DPI output, compiled target format/aspect, upload
+  validation (auto transparency detection, forced paper/transparent modes), experience store/paths,
+  build pipeline (fake compiler), ML selection/fallback and crop rules (fake segmenter, no model
+  download in tests), HTTP API states, per-origin card rendering, rate limiting and asset serving,
+  OpenRouter client request shapes/error mapping (mocked), GIF frame decoding/validation, animation
+  pipeline statuses and animation API manifest/fallback/disabled cases.
+- **Phase 3 polish/optimization:** text responses (HTML/CSS/JS/JSON) are gzip/deflate-compressed
+  (`compression` middleware); `ar.html` modulepreloads the Three.js/MindAR/AR modules; AI
+  animation frames are WebP (~smaller than PNG with alpha); vendor modules keep 30-day immutable
+  caching; upload/character dimensions are capped (1600px source, 512px animation frames).
 - **AI animation local check (real OpenRouter):** with `.env` key configured, uploading the sample,
   clicking **Create AI animation** in the browser result panel returned `ready` in ~27s with 6
   transparent 512×384 frames (`cost ≈ $0.063`), showed the status/fallback UI correctly, and the
@@ -449,7 +467,8 @@ test/                       node:test suites + animated GIF test fixture
   Phase 2 and the trading-card card need only the post-deploy upload/compile check reported with
   each change (no model download required). Optional ML mode additionally needs the server to
   fetch/cache ISNet into `storage/models/` (or run `npm run fetch-bg-model` on the server).
-- **Not yet verified on a real phone:** the Phase 2 upload flow end-to-end on iPhone, the new
-  trading-card design printed and tracked under real lighting/paper conditions, heuristic/optional
-  ML background quality on real photos, and optional on-device WASM ML + browser cache on iOS
-  Safari. Those are the remaining manual checks.
+- **Not yet verified on a real phone:** the Phase 2/3 flow end-to-end on iPhone/Android, the new
+  trading-card design printed and tracked under real lighting/paper conditions, standing-rig
+  orientation/height on physical prints, AI animation playback and optional on-device WASM ML +
+  browser cache on iOS Safari/Android Chrome. Those are the remaining manual checks (Phase 3 exit
+  requires at least one Android and one iOS device pass).

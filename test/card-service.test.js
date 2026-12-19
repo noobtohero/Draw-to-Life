@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import sharp from 'sharp';
+import jsQR from 'jsqr';
 import { computeCardLayout, renderCardPng } from '../src/card-service.js';
 import { CARD_DPI, CARD_LAYOUT_MM } from '../src/config.js';
 import { DEFAULT_THEME } from '../src/theme-service.js';
@@ -54,11 +55,15 @@ test('renderCardPng produces a 300 DPI PNG with the unified artwork and themed f
   assert.equal(metadata.density, CARD_DPI);
   assert.ok(card.length > 1000);
 
-  const { data, info } = await sharp(card).raw().toBuffer({ resolveWithObject: true });
+  const { data, info } = await sharp(card).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   const centerX = Math.round(expected.target.x + expected.target.width / 2);
   const centerY = Math.round(expected.target.y + expected.target.height / 2);
   const offset = (centerY * info.width + centerX) * info.channels;
   assert.ok(data[offset] > 200, `artwork red channel at target center (${data[offset]})`);
   assert.ok(data[offset + 1] < 80, `artwork green channel at target center (${data[offset + 1]})`);
   assert.ok(data[offset + 2] > 200, `artwork blue channel at target center (${data[offset + 2]})`);
+
+  const qr = jsQR(new Uint8ClampedArray(data.buffer, data.byteOffset, data.byteLength), info.width, info.height);
+  assert.ok(qr, 'QR code should be decodable from the rendered 300 DPI card');
+  assert.equal(qr.data, 'https://example.test/ar/marker');
 });

@@ -109,7 +109,7 @@ export function buildAnimationImagePrompt(imagePrompt, { frameCount, frameDurati
 }
 
 function animationFileName(index) {
-  return `frame-${index}.png`;
+  return `frame-${index}.webp`;
 }
 
 /**
@@ -153,7 +153,7 @@ export async function decodeAnimationGif(gifBuffer, {
       extracted = await sharp(gifBuffer, { page, pages: 1 })
         .ensureAlpha()
         .resize({ width: maxDimension, height: maxDimension, fit: 'inside', withoutEnlargement: true })
-        .png()
+        .webp({ quality: 82, alphaQuality: 92, effort: 4 })
         .toBuffer({ resolveWithObject: true });
     } catch {
       throw new AnimationError('Could not read an animation frame.', 'invalid_gif');
@@ -168,7 +168,7 @@ export async function decodeAnimationGif(gifBuffer, {
     } else if (extracted.info.width !== width || extracted.info.height !== height) {
       png = await sharp(png)
         .resize({ width, height, fit: 'fill', background: { r: 0, g: 0, b: 0, alpha: 0 } })
-        .png()
+        .webp({ quality: 82, alphaQuality: 92, effort: 4 })
         .toBuffer();
     }
     let stats;

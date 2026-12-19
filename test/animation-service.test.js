@@ -64,7 +64,7 @@ test('decodeAnimationGif extracts normalized transparent frames', async () => {
   assert.equal(decoded.frames.length, 4);
   for (const frame of decoded.frames) {
     const metadata = await sharp(frame).metadata();
-    assert.equal(metadata.format, 'png');
+    assert.equal(metadata.format, 'webp');
     assert.equal(metadata.width, 256);
     assert.equal(metadata.height, 192);
     assert.equal((await sharp(frame).stats()).isOpaque, false);
@@ -149,15 +149,15 @@ test('generateExperienceAnimation writes frames/manifest and marks the record re
 
     const manifest = JSON.parse(await readFile(path.join(tempAnimations, id, 'manifest.json'), 'utf8'));
     assert.equal(manifest.frameCount, 4);
-    assert.match(manifest.frames[0], /frame-0\.png/);
-    await stat(path.join(tempAnimations, id, 'frame-3.png'));
+    assert.match(manifest.frames[0], /frame-0\.webp/);
+    await stat(path.join(tempAnimations, id, 'frame-3.webp'));
 
     const stored = await getExperience(id);
     assert.equal(stored.animationStatus, 'ready');
     const publicAnimation = toPublicAnimation(stored);
     assert.equal(publicAnimation.status, 'ready');
     assert.equal(publicAnimation.frames.length, 4);
-    assert.match(publicAnimation.frames[0], new RegExp(`^/media/animations/${id}/frame-0\\.png\\?v=`));
+    assert.match(publicAnimation.frames[0], new RegExp(`^/media/animations/${id}/frame-0\\.webp\\?v=`));
   } finally {
     await rm(experiencePaths(id).record, { force: true }).catch(() => {});
     await rm(experiencePaths(id).character, { force: true }).catch(() => {});

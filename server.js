@@ -1,4 +1,5 @@
 import express from 'express';
+import compression from 'compression';
 import multer from 'multer';
 import path from 'node:path';
 import { existsSync } from 'node:fs';
@@ -216,6 +217,8 @@ export function createApp(options = {}) {
   // Plesk and tunnels terminate TLS in front of Node; trust one proxy hop so
   // req.protocol reflects X-Forwarded-Proto when building card launch URLs.
   app.set('trust proxy', 1);
+  // Compress text payloads (HTML/CSS/JS/JSON) for faster mobile loading.
+  app.use(compression());
   app.use((req, res, next) => {
     const startedAt = Date.now();
     res.on('finish', () => logRequest(req, res, startedAt));
