@@ -77,11 +77,14 @@ npm start
 
 ### Option C — Plesk / any HTTPS deployment
 
-Deploy the repo to Plesk's Node.js hosting (application root = repo root, startup file =
-`server.js`, Node 22 or 24, run `npm install`). The app reads `PORT` from the environment and
-trusts one TLS-terminating proxy hop, so `X-Forwarded-Proto` is respected. Visit
-`https://YOUR-DOMAIN/ar/marker` on the iPhone and download the card from
-`https://YOUR-DOMAIN/api/cards/marker`.
+Deploy the repo to Plesk's Node.js hosting (application root = repo root, Node 22 or 24, run
+`npm install`). Plesk serves Node apps through Phusion Passenger, which loads the startup file
+with CommonJS `require()` — so set the **Application Startup File to `server.cjs`**. That tiny
+CommonJS wrapper dynamically imports the ESM `server.js`, which starts listening by itself.
+
+The app reads `PORT` from the environment and trusts one TLS-terminating proxy hop, so
+`X-Forwarded-Proto` is respected. Visit `https://YOUR-DOMAIN/ar/marker` on the iPhone and download
+the card from `https://YOUR-DOMAIN/api/cards/marker`.
 
 ### How the card QR gets its URL
 
@@ -175,6 +178,7 @@ the upload path and the experience store).
 
 ```text
 package.json             ESM, Node >=22; canvas override for MindAR's Node compiler
+server.cjs               Plesk/Passenger CommonJS startup wrapper (imports server.js)
 server.js                Express 5 server, static mounts, API, request logging
 src/config.js            Paths, env, tuning constants (no magic values in logic)
 src/image-service.js     Paper-background removal (sharp)

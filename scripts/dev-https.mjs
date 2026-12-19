@@ -5,8 +5,11 @@
 import https from 'node:https';
 import os from 'node:os';
 import selfsigned from 'selfsigned';
-import { createApp } from '../server.js';
 import { MARKER_ID } from '../src/config.js';
+
+// Import the server in helper mode so it does not also bind the plain HTTP port.
+process.env.DTL_IMPORT_ONLY = '1';
+const { createApp } = await import('../server.js');
 
 const HTTPS_PORT = Number.parseInt(process.env.HTTPS_PORT ?? '3443', 10);
 

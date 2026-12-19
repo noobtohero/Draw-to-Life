@@ -4,6 +4,7 @@
   "private": true,
   "description": "WebAR prototype: a drawing anchored to a printed card, with idle and jump animations.",
   "type": "module",
+  "main": "server.cjs",
   "engines": {
     "node": ">=22"
   },

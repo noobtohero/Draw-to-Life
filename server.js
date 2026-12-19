@@ -2,7 +2,6 @@ import express from 'express';
 import path from 'node:path';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { pathToFileURL } from 'node:url';
 import sharp from 'sharp';
 import { renderCardPng } from './src/card-service.js';
 import {
@@ -28,8 +27,20 @@ const VENDOR_CACHE = { maxAge: '30d', immutable: true };
 const CARD_CACHE_LIMIT = 8;
 const cardCache = new Map();
 
-const markerImage = await readFile(MARKER_SOURCE).catch(() => null);
-const markerMetadata = markerImage ? await sharp(markerImage).metadata().catch(() => null) : null;
+// Loaded lazily: keeping top-level await out of this module lets Phusion
+// Passenger (Plesk) load it with require() on Node versions that support
+// synchronous ESM require.
+let markerAssetPromise = null;
+function loadMarkerAsset() {
+  if (!markerAssetPromise) {
+    markerAssetPromise = (async () => {
+      const image = await readFile(MARKER_SOURCE).catch(() => null);
+      const metadata = image ? await sharp(image).metadata().catch(() => null) : null;
+      return { image, metadata };
+    })();
+  }
+  return markerAssetPromise;
+}
 
 function resolvePublicBaseUrl(req) {
   if (PUBLIC_BASE_URL) return PUBLIC_BASE_URL;
@@ -41,13 +52,14 @@ async function renderCardForOrigin(origin) {
   const qrText = `${origin}/ar/${MARKER_ID}`;
   const cached = cardCache.get(qrText);
   if (cached) return cached;
-  if (!markerImage || !markerMetadata) {
+  const { image, metadata } = await loadMarkerAsset();
+  if (!image || !metadata) {
     throw new Error('Marker image is missing from assets/target');
   }
   const card = await renderCardPng({
-    targetImage: markerImage,
-    targetWidth: markerMetadata.width,
-    targetHeight: markerMetadata.height,
+    targetImage: image,
+    targetWidth: metadata.width,
+    targetHeight: metadata.height,
     qrText,
   });
   if (cardCache.size >= CARD_CACHE_LIMIT) cardCache.clear();
@@ -93,7 +105,8 @@ export function createApp() {
         error: 'Experience is not ready yet. Run the target compile and character preparation scripts.',
       });
     }
-    if (!markerMetadata) {
+    const { metadata } = await loadMarkerAsset();
+    if (!metadata) {
       return res.status(500).json({ error: 'Marker image is missing from assets/target' });
     }
     return res.json({
@@ -101,7 +114,7 @@ export function createApp() {
       targetSrc: '/media/targets/marker.mind',
       characterSrc: '/media/characters/dino.png',
       cardUrl: `/api/cards/${id}`,
-      targetAspect: markerMetadata.width / markerMetadata.height,
+      targetAspect: metadata.width / metadata.height,
     });
   });
 
@@ -163,11 +176,20 @@ export function createApp() {
   return app;
 }
 
-const isMain = process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
-if (isMain) {
+export function startServer(port = PORT) {
   const app = createApp();
-  app.listen(PORT, () => {
-    console.log(`Draw to Life running at http://localhost:${PORT}`);
-    console.log(`AR page: http://localhost:${PORT}/ar/${MARKER_ID}`);
+  const server = app.listen(port, () => {
+    console.log(`Draw to Life listening on port ${server.address().port}`);
+    console.log(`AR page: /ar/${MARKER_ID}`);
   });
+  return server;
+}
+
+// Start whenever this module is the process entry point OR is imported by a
+// host wrapper such as Passenger's server.cjs. Tests (NODE_TEST_CONTEXT) and
+// helper scripts that only need createApp (DTL_IMPORT_ONLY=1) opt out.
+const isTestContext = Boolean(process.env.NODE_TEST_CONTEXT);
+const isImportHelper = process.env.DTL_IMPORT_ONLY === '1';
+if (!isTestContext && !isImportHelper) {
+  startServer();
 }
