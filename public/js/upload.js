@@ -27,6 +27,10 @@ const elements = {
   cardPreview: document.getElementById('card-preview'),
   cardDownload: document.getElementById('card-download'),
   openAr: document.getElementById('open-ar'),
+  animateButton: document.getElementById('animate-button'),
+  animationStatus: document.getElementById('animation-status'),
+  animationError: document.getElementById('animation-error'),
+  animationConsent: document.getElementById('animation-consent'),
   startOver: document.getElementById('start-over'),
 };
 
@@ -34,6 +38,9 @@ let selectedFile = null;
 let previewUrl = null;
 let pollTimer = null;
 let pollAttempts = 0;
+let currentExperienceId = null;
+let animationPollTimer = null;
+let runtimeConfig = { aiAnimationEnabled: false };
 
 // --- Client-side background removal (best effort) ----------------------------
 // Disabled in the default heuristic-first mode; the server config endpoint
@@ -41,7 +48,10 @@ let pollAttempts = 0;
 let clientMlEnabled = false;
 const clientConfigReady = fetch('/api/config', { cache: 'no-store' })
   .then((response) => (response.ok ? response.json() : null))
-  .then((config) => { clientMlEnabled = Boolean(config?.clientBackgroundRemoval); })
+  .then((config) => {
+    clientMlEnabled = Boolean(config?.clientBackgroundRemoval);
+    runtimeConfig = { aiAnimationEnabled: Boolean(config?.aiAnimationEnabled) };
+  })
   .catch(() => {});
 let bgWorker = null;
 let bgRequestId = 1;
@@ -191,10 +201,72 @@ function clearPreview() {
   elements.fileMeta.textContent = '';
 }
 
+function clearAnimationPoll() {
+  if (animationPollTimer) clearTimeout(animationPollTimer);
+  animationPollTimer = null;
+}
+
+function applyAnimationState(animation = {}) {
+  elements.animateButton.hidden = true;
+  elements.animateButton.disabled = false;
+  elements.animateButton.textContent = 'Create AI animation';
+  elements.animationStatus.hidden = true;
+  elements.animationStatus.textContent = '';
+  elements.animationError.hidden = true;
+  elements.animationError.textContent = '';
+  elements.animationConsent.hidden = true;
+  if (!currentExperienceId || !runtimeConfig.aiAnimationEnabled) return;
+  elements.animationConsent.hidden = false;
+  const status = animation.status ?? 'idle';
+  if (status === 'queued' || status === 'generating') {
+    elements.animationStatus.hidden = false;
+    elements.animationStatus.textContent = 'Creating AI idle animation… This can take up to a minute.';
+    elements.animateButton.hidden = false;
+    elements.animateButton.disabled = true;
+    elements.animateButton.textContent = 'Creating AI animation…';
+  } else if (status === 'ready') {
+    elements.animationStatus.hidden = false;
+    elements.animationStatus.textContent = 'AI idle animation is ready. Open AR on this device to see it.';
+  } else if (status === 'failed') {
+    elements.animationError.hidden = false;
+    elements.animationError.textContent = animation.error || 'Could not create AI animation. Please try again.';
+    elements.animateButton.hidden = false;
+    elements.animateButton.textContent = 'Try AI animation again';
+  } else {
+    elements.animateButton.hidden = false;
+    elements.animateButton.textContent = 'Create AI animation';
+  }
+}
+
+function startAnimationPolling(id) {
+  clearAnimationPoll();
+  void pollAnimation(id);
+}
+
+async function pollAnimation(id) {
+  try {
+    const response = await fetch(`/api/experiences/${encodeURIComponent(id)}/animation`, { cache: 'no-store' });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(body.error ?? `Could not check AI animation (HTTP ${response.status}).`);
+    }
+    if (currentExperienceId !== id) return;
+    applyAnimationState(body);
+    if (body.status === 'queued' || body.status === 'generating') {
+      animationPollTimer = setTimeout(() => { void pollAnimation(id); }, POLL_INTERVAL_MS);
+    }
+  } catch (error) {
+    if (currentExperienceId !== id) return;
+    applyAnimationState({ status: 'failed', error: error?.message ?? 'Could not check AI animation status.' });
+  }
+}
+
 function resetForm() {
   if (pollTimer) clearTimeout(pollTimer);
   pollTimer = null;
   pollAttempts = 0;
+  clearAnimationPoll();
+  currentExperienceId = null;
   selectedFile = null;
   elements.input.value = '';
   clearPreview();
@@ -251,6 +323,8 @@ function showPreparationError(message) {
   if (pollTimer) clearTimeout(pollTimer);
   pollTimer = null;
   pollAttempts = 0;
+  clearAnimationPoll();
+  currentExperienceId = null;
   elements.progressPanel.hidden = true;
   elements.resultPanel.hidden = true;
   elements.form.hidden = false;
@@ -262,6 +336,8 @@ function showPreparationError(message) {
 function showResult(experience) {
   if (pollTimer) clearTimeout(pollTimer);
   pollTimer = null;
+  clearAnimationPoll();
+  currentExperienceId = experience.id;
   elements.progressPanel.hidden = true;
   elements.form.hidden = true;
   const cacheBuster = `t=${Date.now()}`;
@@ -269,6 +345,17 @@ function showResult(experience) {
   elements.cardDownload.href = experience.cardUrl;
   elements.openAr.href = experience.arUrl;
   elements.resultPanel.hidden = false;
+  applyAnimationState();
+  void clientConfigReady.then(() => {
+    if (currentExperienceId !== experience.id) return;
+    applyAnimationState({
+      status: experience.animationStatus,
+      error: experience.animationError,
+    });
+    if (experience.animationStatus === 'queued' || experience.animationStatus === 'generating') {
+      startAnimationPolling(experience.id);
+    }
+  });
 }
 
 async function pollExperience(statusUrl) {
@@ -358,3 +445,25 @@ elements.form.addEventListener('submit', async (event) => {
 });
 
 elements.startOver.addEventListener('click', resetForm);
+
+elements.animateButton.addEventListener('click', async () => {
+  if (!currentExperienceId) return;
+  const id = currentExperienceId;
+  clearAnimationPoll();
+  elements.animateButton.disabled = true;
+  elements.animateButton.textContent = 'Starting…';
+  elements.animationError.hidden = true;
+  try {
+    const response = await fetch(`/api/experiences/${encodeURIComponent(id)}/animate`, { method: 'POST' });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(body.error ?? `Could not start AI animation (HTTP ${response.status}).`);
+    }
+    if (currentExperienceId !== id) return;
+    applyAnimationState(body);
+    startAnimationPolling(id);
+  } catch (error) {
+    if (currentExperienceId !== id) return;
+    applyAnimationState({ status: 'failed', error: error?.message ?? 'Could not start AI animation.' });
+  }
+});

@@ -202,12 +202,14 @@ test('upload and sample pages are served with heuristic-first runtime config', a
   const config = await fetch(`${baseUrl}/api/config`).then((response) => response.json());
   assert.equal(config.backgroundRemoval, 'heuristic');
   assert.equal(config.clientBackgroundRemoval, false);
+  assert.equal(typeof config.aiAnimationEnabled, 'boolean');
 
   const uploadPage = await fetch(`${baseUrl}/upload`);
   assert.equal(uploadPage.status, 200);
   const html = await uploadPage.text();
   assert.match(html, /id="upload-form"/);
   assert.doesNotMatch(html, /name="sourceKind"/);
+  assert.match(html, /id="animate-button"/);
 
   const uploadScript = await fetch(`${baseUrl}/js/upload.js`);
   assert.equal(uploadScript.status, 200);

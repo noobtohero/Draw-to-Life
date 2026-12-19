@@ -2,13 +2,15 @@
 
 A mobile-browser WebAR proof of concept: upload a drawing, print its unique card with a QR code,
 scan the QR with your phone, lay the card flat on a table, point the camera at it, and a
-transparent character stands upright on the card with an idle bounce and a tap-to-jump animation.
+transparent character stands upright on the card with an idle bounce (optionally an AI-generated
+idle animation loop) and a tap-to-jump animation.
 
 Phase 2 adds the upload page, heuristic-first background removal (with an optional ML path),
 per-experience opaque IDs, a theme extracted from each processed drawing, a unified tracking
 artwork that blends the character into its generated secret marker, per-experience MindAR target
-compilation, and themed trading-card style printable cards. The Phase 1 sample (`/ar/marker`,
-`/api/cards/marker`) uses the same unified-artwork design.
+compilation, themed trading-card style printable cards, and an optional button-triggered AI idle
+animation via OpenRouter. The Phase 1 sample (`/ar/marker`, `/api/cards/marker`) uses the same
+unified-artwork design.
 
 ## Requirements
 
@@ -38,7 +40,30 @@ as-is. To regenerate them:
 | `npm run make-card -- --url <launch-url>` | Builds the themed A6 300 DPI trading-card PNG → `storage/cards/marker-card.png` |
 | `npm run fetch-bg-model` | Optional: downloads/caches the server ML background-removal model into `storage/models/` (gitignored) |
 | `npm run dev:https` | Serves the app over HTTPS on the LAN with a self-signed certificate (phone testing) |
-| `npm test` | Runs the Node test suite (49 tests) |
+| `npm test` | Runs the Node test suite (61 tests) |
+
+### Optional AI idle animation (OpenRouter)
+
+The upload result panel shows a **Create AI animation** button only when `OPENROUTER_API_KEY` is
+configured. Clicking it explicitly sends the processed character PNG to OpenRouter for a vision
+LLM motion plan and an animated transparent GIF (6 frames, 180 ms/frame by default); the server
+decodes it into 512px-class PNG frames for AR. If the key is missing or anything fails, the button
+is hidden / the static character with built-in bounce and tap-jump keeps working.
+
+| Env var | Default | Purpose |
+| --- | --- | --- |
+| `OPENROUTER_API_KEY` | (unset = feature disabled) | Server-only key; never sent to the browser |
+| `OPENROUTER_VISION_MODEL` | `google/gemini-2.5-flash-lite` | Vision LLM that writes the motion prompt |
+| `OPENROUTER_IMAGE_MODEL` | `openai/gpt-image-2.6-flare` | Image model returning transparent animated GIF (supports `input_references`, `output_format: gif`, `background: transparent`) |
+| `OPENROUTER_IMAGE_QUALITY` | `low` | Cost/quality tradeoff for image generation |
+| `OPENROUTER_DATA_COLLECTION` | `deny` | OpenRouter provider routing (`deny` avoids providers that train on data) |
+| `OPENROUTER_ZDR` | unset | Set `1` to require zero-data-retention endpoints (may fail if none available) |
+| `OPENROUTER_API_URL` | `https://openrouter.ai/api/v1` | Override for testing/proxying |
+
+Observed local cost was about **$0.06 per 6-frame animation** (image generation is billed by
+OpenRouter/upstream provider; check current pricing). Frame files live in
+`storage/animations/<id>/` (gitignored). The prototype sends only the processed character (not
+the original paper photo) and never sends images automatically.
 
 The `canvas` override exists because `mind-ar@1.2.5` declares `canvas@^2`, which has no prebuilt
 binaries for Node 22 on Windows; its Node compiler only uses `createCanvas`/`loadImage`, which are
@@ -105,6 +130,25 @@ compatible with `canvas@3`.
    `<origin>/ar/<id>`. Cards are rendered per requesting origin (honouring `X-Forwarded-Proto`/
    `X-Forwarded-Host` behind one trusted proxy, or `PUBLIC_BASE_URL` if set) and cached in memory by
    `(id, origin)` up to 32 entries.
+8. **Optional AI animation** — when enabled (`OPENROUTER_API_KEY` set), `upload.js` shows a
+   **Create AI animation** button in the result panel. `POST /api/experiences/:id/animate` queues
+   a separate child process (`scripts/animate-experience.mjs`); status moves
+   `idle → queued → generating → ready | failed` on the experience record and is exposed through
+   `GET /api/experiences/:id/animation` (and `animationStatus` in the normal status poll). The
+   worker:
+   - calls an OpenRouter vision LLM via `/chat/completions` with the processed character PNG and
+     validates its JSON `{ summary, imagePrompt }` motion plan;
+   - calls OpenRouter `/api/v1/images` with the same character as `input_references`, requesting
+     an animated GIF (`output_format: gif`, `background: transparent`, 6 frames, 180 ms/frame,
+     quality from env) with `provider.data_collection: deny`;
+   - decodes the GIF with `sharp` into normalized transparent PNG frames (≤512px), verifies every
+     frame has alpha/foreground, and atomically writes `storage/animations/<id>/frame-N.png` +
+     `manifest.json` (versioned manifest); failures are stored as a safe `animationError` and the
+     main experience stays `ready`.
+   `GET /api/ar/:id` adds an `animation` manifest (`fps`, `frameDurationMs`, `width`, `height`,
+   versioned frame URLs) when ready. The AR page preloads those textures and loops them on the
+   standing character; tap-to-jump and the built-in bounce remain the same physics/fallback. If
+   frames fail to load, the original static character is used seamlessly.
 
 ### Decisions and MVP assumptions
 
@@ -135,6 +179,15 @@ compatible with `canvas@3`.
   (background-colour picker / eraser). When optional ML is enabled it may fetch pinned
   transformers.js from jsDelivr and weights from Hugging Face; image pixels stay in the browser or
   on the server and are not sent to those hosts.
+- **AI idle animation is optional and consent-triggered.** The feature is disabled unless
+  `OPENROUTER_API_KEY` is set; the button only appears in the result panel when enabled, and the
+  upload/AR flow always works without it. Only the processed character PNG is sent to OpenRouter
+  and its upstream provider(s); original drawings/photos stay private on this server. Requests
+  route with `data_collection: deny` by default; costs are billed per generation (~$0.06 for 6
+  frames at `quality: low` in local testing), so there is no automatic generation on upload.
+  Generated frames are AI art and may vary/imperfectly loop; failures fall back to the built-in
+  animation and never fail the experience. Interrupted jobs are marked failed on restart rather
+  than retried to avoid duplicate charges.
 - **Preparation is asynchronous and single-instance.** The queue lives in process memory and
   records/assets live on local disk; it is designed for the single Plesk Node instance, not
   horizontally scaled servers. Real compiles take roughly 30–45 seconds each.
@@ -302,7 +355,10 @@ Three.js is pinned to `0.152.2` because `mindar@1.2.5` uses `sRGBEncoding` /
 | `GET` | `/api/ar/:id` | Safe AR config: `targetSrc`, `characterSrc`, `cardUrl`, `targetAspect` (404 unknown, 409 not ready, 422 failed) |
 | `GET` | `/api/cards/marker` | Phase 1 sample card PNG for the requesting origin |
 | `GET` | `/healthz` | Liveness check |
-| `GET` | `/api/config` | Public runtime flags: `backgroundRemoval` mode and whether client ML is enabled |
+| `GET` | `/api/config` | Public runtime flags: `backgroundRemoval` mode, client ML flag, `aiAnimationEnabled` |
+| `POST` | `/api/experiences/:id/animate` | Queue an optional AI idle animation (202 queued; 409 if not ready/already ready; 503 if disabled) |
+| `GET` | `/api/experiences/:id/animation` | AI animation status/error or versioned frame URLs when ready |
+| `GET` | `/media/animations/:id/frame-N.png` | Generated transparent animation frames (static, versioned by query) |
 
 Static mounts expose `public/`, `assets/`, compiled targets (`/media/targets`), prepared characters
 (`/media/characters`) and browser vendor modules (`/vendor/three`, `/vendor/three-addons`,
@@ -319,6 +375,9 @@ src/image-service.js        Paper-background removal heuristic (sharp)
 src/character-crop.js       RGBA alpha-bound crop/padding + mask quality checks
 src/ml-background-removal.js ISNet ONNX background removal via transformers.js
 src/background-removal.js   Auto mode: ML first, heuristic fallback
+src/openrouter-client.js    OpenRouter chat/images client (timeout, size caps, errors)
+src/animation-service.js    Motion plan validation, GIF decode, frames + manifest + statuses
+src/animation-queue.js      Serial child-process queue for AI animations + startup cleanup
 src/theme-service.js        Theme extraction from character colors + color mixing
 src/marker-service.js       Themed marker pattern, character/target artwork composition
 src/experience-store.js     Atomic JSON store, opaque IDs, per-experience paths
@@ -333,8 +392,9 @@ assets/                     Sample marker source image, sample drawing
 storage/                    Runtime uploads/targets/characters/markers/cards/experiences (gitignored
                             except Phase 1 sample files)
 scripts/                    make-marker, compile-target, make-sample-drawing, prepare-character,
-                            make-card, build-experience, fetch-bg-model, dev-https
-test/                       node:test suites
+                            make-card, build-experience, animate-experience, fetch-bg-model,
+                            dev-https
+test/                       node:test suites + animated GIF test fixture
 ```
 
 ## Verification status
@@ -342,14 +402,24 @@ test/                       node:test suites
 - **Phase 1 human test:** passed on a real iPhone (2026-12-19) after deployment — QR scan, camera
   permission, marker tracking, idle bounce and tap-to-jump were confirmed. The tap fix
   (MindAR CSS3D overlay no longer swallows pointer events) is live on production.
-- `npm test` — 49 tests pass: animation state machine, AR standing placement/billboard yaw
+- `npm test` — 61 tests pass: animation state machine, AR standing placement/billboard yaw
   helpers, theme extraction (accent/secondary, transparency, grayscale fallback, color mixing), themed
   marker/artwork determinism (default sample artwork byte-identical to the committed file),
   character-in-artwork pixel check, trading-card layout and unified artwork pixel check, 300 DPI
   output, compiled target format/aspect, upload validation (auto transparency detection,
   forced paper/transparent modes), experience store/paths, build pipeline (fake compiler), ML
   selection/fallback and crop rules (fake segmenter, no model download in tests), HTTP API
-  states, per-origin card rendering, rate limiting and asset serving.
+  states, per-origin card rendering, rate limiting and asset serving, OpenRouter client request
+  shapes/error mapping (mocked), GIF frame decoding/validation, animation pipeline statuses and
+  animation API manifest/fallback/disabled cases.
+- **AI animation local check (real OpenRouter):** with `.env` key configured, uploading the sample,
+  clicking **Create AI animation** in the browser result panel returned `ready` in ~27s with 6
+  transparent 512×384 frames (`cost ≈ $0.063`), showed the status/fallback UI correctly, and the
+  AR page loaded the versioned frames on the standing character in fake-camera tracking.
+- **Production note for AI animation:** `.env` is gitignored; set `OPENROUTER_API_KEY` (and optional
+  model overrides) in the Plesk Node environment to show the button on production. Without it,
+  `/api/config` reports `aiAnimationEnabled: false` and the feature stays hidden (the rest works
+  normally).
 - `npm audit --omit=dev` — re-checked after adding `@huggingface/transformers@4.3.2` (with
   `onnxruntime-node`).
 - **Local card check:** the unified dino + themed-marker artwork was rendered, compiled, and

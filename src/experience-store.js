@@ -5,6 +5,7 @@ import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises';
 import {
+  ANIMATIONS_DIR,
   CHARACTERS_DIR,
   DRAWINGS_DIR,
   EXPERIENCE_ID_BYTES,
@@ -35,6 +36,18 @@ export function experiencePaths(id) {
     character: path.join(CHARACTERS_DIR, `${id}.png`),
     marker: path.join(MARKERS_DIR, `${id}.png`),
     target: path.join(TARGETS_DIR, `${id}.mind`),
+  };
+}
+
+export function animationPaths(id) {
+  if (!isValidExperienceId(id)) {
+    throw new Error('Invalid experience id');
+  }
+  const dir = path.join(ANIMATIONS_DIR, id);
+  return {
+    dir,
+    manifest: path.join(dir, 'manifest.json'),
+    frame: (index) => path.join(dir, `frame-${index}.png`),
   };
 }
 

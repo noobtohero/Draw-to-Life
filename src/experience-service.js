@@ -5,6 +5,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
 import {
+  ANIMATION_STATUS,
   AUTO_TRANSPARENT_ALPHA_MAX,
   AUTO_TRANSPARENT_MIN_FRACTION,
   EXPERIENCE_STATUS,
@@ -169,6 +170,7 @@ export function toPublicExperience(record) {
     status: record.status,
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
+    animationStatus: record.animationStatus ?? ANIMATION_STATUS.idle,
   };
   if (record.status === EXPERIENCE_STATUS.ready) {
     payload.arUrl = `/ar/${record.id}`;
@@ -177,6 +179,9 @@ export function toPublicExperience(record) {
   }
   if (record.status === EXPERIENCE_STATUS.failed && record.error) {
     payload.error = record.error;
+  }
+  if (record.animationStatus === ANIMATION_STATUS.failed && record.animationError) {
+    payload.animationError = record.animationError;
   }
   return payload;
 }

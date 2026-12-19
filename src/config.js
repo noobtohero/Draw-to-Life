@@ -11,6 +11,7 @@ export const CHARACTERS_DIR = path.join(STORAGE_DIR, 'characters');
 export const CARDS_DIR = path.join(STORAGE_DIR, 'cards');
 export const DRAWINGS_DIR = path.join(STORAGE_DIR, 'drawings');
 export const EXPERIENCES_DIR = path.join(STORAGE_DIR, 'experiences');
+export const ANIMATIONS_DIR = path.join(STORAGE_DIR, 'animations');
 // Marker source images for user-created experiences (private; only the compiled
 // .mind and the rendered card are exposed).
 export const MARKERS_DIR = path.join(STORAGE_DIR, 'markers');
@@ -128,6 +129,37 @@ export const ML_INFERENCE_TIMEOUT_MS = 120_000;
 // Reject masks that look empty or cover the whole page (segmentation failure).
 export const ML_MIN_FOREGROUND_FRACTION = 0.005;
 export const ML_MAX_FOREGROUND_FRACTION = 0.995;
+
+// --- Optional AI idle animation (OpenRouter) ---------------------------------
+// Disabled automatically when OPENROUTER_API_KEY is not configured. The key
+// and model IDs stay server-side; only processed character PNGs are sent to
+// OpenRouter when the user explicitly clicks the AI animation button.
+export const OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY ?? '';
+export const AI_ANIMATION_ENABLED = Boolean(OPENROUTER_API_KEY);
+export const OPENROUTER_API_URL = (process.env.OPENROUTER_API_URL ?? 'https://openrouter.ai/api/v1').replace(/\/+$/, '');
+export const OPENROUTER_VISION_MODEL = process.env.OPENROUTER_VISION_MODEL ?? 'google/gemini-2.5-flash-lite';
+export const OPENROUTER_IMAGE_MODEL = process.env.OPENROUTER_IMAGE_MODEL ?? 'openai/gpt-image-2.6-flare';
+export const OPENROUTER_IMAGE_QUALITY = process.env.OPENROUTER_IMAGE_QUALITY ?? 'low';
+export const OPENROUTER_DATA_COLLECTION = process.env.OPENROUTER_DATA_COLLECTION ?? 'deny';
+export const OPENROUTER_ZDR = process.env.OPENROUTER_ZDR === '1';
+export const ANIMATION_STATUS = Object.freeze({
+  idle: 'idle',
+  queued: 'queued',
+  generating: 'generating',
+  ready: 'ready',
+  failed: 'failed',
+});
+export const ANIMATION_FRAME_COUNT = 6;
+export const ANIMATION_FRAME_DURATION_MS = 180;
+export const ANIMATION_MIN_FRAMES = 2;
+export const ANIMATION_MAX_FRAMES = 12;
+export const ANIMATION_MAX_FRAME_DIMENSION = 512;
+export const ANIMATION_MAX_CHARACTER_BYTES = 8 * 1024 * 1024;
+export const ANIMATION_MAX_RESPONSE_BYTES = 12 * 1024 * 1024;
+export const ANIMATION_VISION_TIMEOUT_MS = 30_000;
+export const ANIMATION_IMAGE_TIMEOUT_MS = 120_000;
+export const ANIMATION_JOB_TIMEOUT_MS = 180_000;
+export const MAX_QUEUED_ANIMATIONS = 10;
 
 // Background compilation runs in a child process, one at a time, so mind-ar's
 // pure-JS feature extraction never blocks HTTP requests.

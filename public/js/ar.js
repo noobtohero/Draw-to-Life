@@ -41,6 +41,10 @@ const elements = {
 
 let config = null;
 let texture = null;
+let animationFrames = null;
+let animationFrameDurationMs = 180;
+let animationSize = null;
+let lastAnimationFrameIndex = -1;
 let mindarThree = null;
 let character = null;
 let characterPivot = null;
@@ -197,6 +201,7 @@ function teardownExperience() {
   tapStart = null;
   billboardYaw = 0;
   hasBillboardYaw = false;
+  lastAnimationFrameIndex = -1;
 }
 
 async function startCamera() {
@@ -219,10 +224,12 @@ async function startCamera() {
     mindarThree.cssRenderer.domElement.style.pointerEvents = 'none';
     const anchor = mindarThree.addAnchor(0);
     const markerHeight = 1 / config.targetAspect;
+    const sourceWidth = animationSize?.width ?? texture.image.width;
+    const sourceHeight = animationSize?.height ?? texture.image.height;
     placement = computeStandingPlacement({
       markerHeight,
-      textureWidth: texture.image.width,
-      textureHeight: texture.image.height,
+      textureWidth: sourceWidth,
+      textureHeight: sourceHeight,
       widthFraction: CHARACTER_WIDTH_FRACTION,
       maxHeightFraction: CHARACTER_MAX_HEIGHT_FRACTION,
       feetMarginFraction: FEET_MARGIN_FRACTION,
@@ -231,7 +238,7 @@ async function startCamera() {
 
     const geometry = new THREE.PlaneGeometry(placement.width, placement.height);
     const material = new THREE.MeshBasicMaterial({
-      map: texture,
+      map: animationFrames?.[0] ?? texture,
       transparent: true,
       alphaTest: 0.02,
       depthWrite: false,
@@ -260,6 +267,7 @@ async function startCamera() {
     anchor.onTargetFound = () => {
       character.visible = true;
       hasBillboardYaw = false;
+      lastAnimationFrameIndex = -1;
       animator.reset();
       setState('tracking');
     };
@@ -278,6 +286,14 @@ async function startCamera() {
       const dt = lastFrameTime === null ? 0 : Math.max(0, (time - lastFrameTime) / 1000);
       lastFrameTime = time;
       if (character.visible) {
+        if (animationFrames && animationFrames.length > 1) {
+          const frameDuration = Math.max(1, animationFrameDurationMs);
+          const frameIndex = Math.floor(time / frameDuration) % animationFrames.length;
+          if (frameIndex !== lastAnimationFrameIndex) {
+            character.material.map = animationFrames[frameIndex];
+            lastAnimationFrameIndex = frameIndex;
+          }
+        }
         animator.update(dt);
         const pose = animator.getPose();
         // Jump/bob move along local Y (world up when the card lies flat);
@@ -329,6 +345,30 @@ async function init() {
     loadedTexture.colorSpace = THREE.SRGBColorSpace;
     loadedTexture.minFilter = THREE.LinearFilter;
     texture = loadedTexture;
+    animationFrames = null;
+    animationSize = null;
+    lastAnimationFrameIndex = -1;
+    if (Array.isArray(config.animation?.frames) && config.animation.frames.length > 1) {
+      try {
+        const loader = new THREE.TextureLoader();
+        const frames = await Promise.all(config.animation.frames.map((url) => loader.loadAsync(url)));
+        for (const frame of frames) {
+          frame.colorSpace = THREE.SRGBColorSpace;
+          frame.minFilter = THREE.LinearFilter;
+        }
+        animationFrames = frames;
+        animationFrameDurationMs = config.animation.frameDurationMs
+          ?? Math.round(1000 / (config.animation.fps || 8));
+        animationSize = {
+          width: config.animation.width,
+          height: config.animation.height,
+        };
+      } catch (error) {
+        console.warn('AI animation frames could not be loaded; using the static character.', error);
+        animationFrames = null;
+        animationSize = null;
+      }
+    }
 
     setState('intro');
   } catch (error) {

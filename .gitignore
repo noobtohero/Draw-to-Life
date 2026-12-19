@@ -161,6 +161,7 @@ storage/drawings/
 storage/experiences/
 storage/markers/
 storage/models/
+storage/animations/
 storage/characters/*
 !storage/characters/dino.png
 storage/targets/*

@@ -459,6 +459,17 @@ body.upload-page {
   justify-content: center;
 }
 
+.animation-panel {
+  display: grid;
+  gap: 8px;
+  justify-items: center;
+  width: 100%;
+}
+
+.animation-panel .button {
+  width: 100%;
+}
+
 .result-panel .actions .button {
   flex: 1 1 200px;
 }

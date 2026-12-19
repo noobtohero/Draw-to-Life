@@ -7,6 +7,9 @@ import sharp from 'sharp';
 import { renderCardPng } from './src/card-service.js';
 import { DEFAULT_THEME, extractThemeFromCharacter } from './src/theme-service.js';
 import {
+  AI_ANIMATION_ENABLED,
+  ANIMATIONS_DIR,
+  ANIMATION_STATUS,
   ASSETS_DIR,
   BACKGROUND_REMOVAL_MODE,
   BACKGROUND_REMOVAL_MODES,
@@ -17,6 +20,7 @@ import {
   MARKER_ID,
   MARKER_SOURCE,
   MARKER_TARGET,
+  MAX_QUEUED_ANIMATIONS,
   MAX_QUEUED_BUILDS,
   MAX_UPLOAD_BYTES,
   PORT,
@@ -44,6 +48,13 @@ import {
   queueLength,
   recoverPendingExperiences,
 } from './src/experience-queue.js';
+import {
+  AnimationQueueFullError,
+  animationQueueLength,
+  enqueueExperienceAnimation,
+  failInterruptedAnimations,
+} from './src/animation-queue.js';
+import { toPublicAnimation } from './src/animation-service.js';
 
 const NODE_MODULES = path.join(ROOT_DIR, 'node_modules');
 const CARD_DOWNLOAD_NAME = `${MARKER_ID}-card.png`;
@@ -196,6 +207,8 @@ function handleUploadError(error, res) {
 
 export function createApp(options = {}) {
   const enqueueBuild = options.enqueueBuild ?? enqueueExperienceBuild;
+  const enqueueAnimation = options.enqueueAnimation ?? enqueueExperienceAnimation;
+  const aiAnimationEnabled = options.aiAnimationEnabled ?? AI_ANIMATION_ENABLED;
   const uploadRateLimit = createRateLimiter(UPLOAD_RATE_LIMIT);
 
   const app = express();
@@ -218,6 +231,7 @@ export function createApp(options = {}) {
     res.json({
       backgroundRemoval: BACKGROUND_REMOVAL_MODE,
       clientBackgroundRemoval: BACKGROUND_REMOVAL_MODE !== BACKGROUND_REMOVAL_MODES.heuristic,
+      aiAnimationEnabled,
     });
   });
 
@@ -268,6 +282,60 @@ export function createApp(options = {}) {
     const record = await getExperience(id);
     if (!record) return res.status(404).json({ error: 'Unknown experience' });
     return res.json(toPublicExperience(record));
+  });
+
+  app.get('/api/experiences/:id/animation', async (req, res) => {
+    const { id } = req.params;
+    if (!isValidExperienceId(id)) {
+      return res.status(404).json({ error: 'Unknown experience' });
+    }
+    const record = await getExperience(id);
+    if (!record) return res.status(404).json({ error: 'Unknown experience' });
+    return res.json(toPublicAnimation(record));
+  });
+
+  app.post('/api/experiences/:id/animate', async (req, res) => {
+    const { id } = req.params;
+    if (!isValidExperienceId(id)) {
+      return res.status(404).json({ error: 'Unknown experience' });
+    }
+    const record = await getExperience(id);
+    if (!record) return res.status(404).json({ error: 'Unknown experience' });
+    if (record.status !== EXPERIENCE_STATUS.ready) {
+      return res.status(409).json({ error: 'This experience is not ready yet.' });
+    }
+    if (!aiAnimationEnabled) {
+      return res.status(503).json({ error: 'AI animation is not configured on this server.' });
+    }
+    const currentStatus = record.animationStatus ?? ANIMATION_STATUS.idle;
+    if (currentStatus === ANIMATION_STATUS.queued || currentStatus === ANIMATION_STATUS.generating) {
+      return res.status(202).json(toPublicAnimation(record));
+    }
+    if (currentStatus === ANIMATION_STATUS.ready) {
+      return res.status(409).json({ error: 'AI animation is already ready.' });
+    }
+    if (animationQueueLength() >= MAX_QUEUED_ANIMATIONS) {
+      return res.status(503).json({ error: 'The AI animation queue is full. Please try again in a few minutes.' });
+    }
+    try {
+      await updateExperience(id, {
+        animationStatus: ANIMATION_STATUS.queued,
+        animationError: null,
+      });
+      enqueueAnimation(id);
+    } catch (error) {
+      const full = error instanceof AnimationQueueFullError;
+      const message = full
+        ? error.message
+        : 'Could not start AI animation. Please try again.';
+      await updateExperience(id, {
+        animationStatus: ANIMATION_STATUS.failed,
+        animationError: message,
+      }).catch(() => {});
+      return res.status(full ? 503 : 500).json({ error: message });
+    }
+    const updated = await getExperience(id);
+    return res.status(202).json(toPublicAnimation(updated ?? { id, animationStatus: ANIMATION_STATUS.queued }));
   });
 
   app.get('/api/experiences/:id/card', async (req, res) => {
@@ -338,13 +406,26 @@ export function createApp(options = {}) {
         error: 'Experience assets are missing. Please upload the drawing again.',
       });
     }
-    return res.json({
+    const arConfig = {
       id,
       targetSrc: `/media/targets/${id}.mind`,
       characterSrc: `/media/characters/${id}.png`,
       cardUrl: `/api/experiences/${id}/card`,
       targetAspect: record.targetAspect,
-    });
+    };
+    if (record.animationStatus === ANIMATION_STATUS.ready && record.animation) {
+      const animation = toPublicAnimation(record);
+      arConfig.animation = {
+        version: animation.version,
+        fps: animation.fps,
+        frameDurationMs: animation.frameDurationMs,
+        frameCount: animation.frameCount,
+        width: animation.width,
+        height: animation.height,
+        frames: animation.frames,
+      };
+    }
+    return res.json(arConfig);
   });
 
   // Phase 1 static marker card endpoint (kept for the built-in sample).
@@ -382,6 +463,8 @@ export function createApp(options = {}) {
   // Only compiled targets and prepared characters are public; source drawings stay private.
   app.use('/media/targets', express.static(TARGETS_DIR));
   app.use('/media/characters', express.static(CHARACTERS_DIR));
+  // Generated AI animation frames (versioned by manifest query string).
+  app.use('/media/animations', express.static(ANIMATIONS_DIR, VENDOR_CACHE));
 
   // Vendor modules for the browser (import map in ar.html).
   app.use('/vendor/three', express.static(path.join(NODE_MODULES, 'three', 'build'), VENDOR_CACHE));
@@ -406,6 +489,9 @@ export function createApp(options = {}) {
   if (options.recoverPending) {
     recoverPendingExperiences().catch((error) => {
       console.error('Failed to recover pending experiences', error);
+    });
+    failInterruptedAnimations().catch((error) => {
+      console.error('Failed to mark interrupted animations', error);
     });
   }
 
