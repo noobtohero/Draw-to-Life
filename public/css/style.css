@@ -163,6 +163,18 @@ body.ar-page {
   object-fit: cover;
 }
 
+.ar-stage canvas {
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.ar-stage video,
+.ar-stage > div {
+  pointer-events: none;
+}
+
 .overlay {
   position: absolute;
   inset: 0;

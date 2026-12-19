@@ -126,12 +126,18 @@ async function startWithCameraErrorPassthrough(mindar) {
   }
 }
 
-function setupTapDetection(renderer, camera) {
+function setupTapDetection() {
   const raycaster = new THREE.Raycaster();
-  const canvas = renderer.domElement;
 
-  canvas.addEventListener('pointerdown', (event) => {
-    if (state !== 'tracking') return;
+  // MindAR mounts a full-screen CSS3D layer over the WebGL canvas. It is
+  // pointer-transparent (see style.css), so taps land on the canvas and bubble
+  // to the persistent stage container instead of being swallowed by that layer.
+  elements.container.addEventListener('pointerdown', (event) => {
+    if (state !== 'tracking' || !mindarThree) return;
+    if (!event.isPrimary) return;
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    const canvas = mindarThree.renderer.domElement;
+    if (event.target !== canvas) return;
     tapStart = { id: event.pointerId, x: event.clientX, y: event.clientY, time: performance.now() };
   });
 
@@ -139,24 +145,26 @@ function setupTapDetection(renderer, camera) {
     if (!tapStart || event.pointerId !== tapStart.id) return;
     const start = tapStart;
     tapStart = null;
-    if (state !== 'tracking' || !character) return;
+    if (state !== 'tracking' || !character || !mindarThree) return;
 
     const moved = Math.hypot(event.clientX - start.x, event.clientY - start.y);
     const elapsed = performance.now() - start.time;
     if (event.type !== 'pointerup' || moved > TAP_MAX_MOVE_PX || elapsed > TAP_MAX_DURATION_MS) return;
 
+    const canvas = mindarThree.renderer.domElement;
     const rect = canvas.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return;
     const pointer = new THREE.Vector2(
       ((event.clientX - rect.left) / rect.width) * 2 - 1,
       -((event.clientY - rect.top) / rect.height) * 2 + 1,
     );
-    raycaster.setFromCamera(pointer, camera);
+    raycaster.setFromCamera(pointer, mindarThree.camera);
     if (raycaster.intersectObject(character, false).length > 0) {
       animator?.triggerJump();
     }
   };
-  canvas.addEventListener('pointerup', endTap);
-  canvas.addEventListener('pointercancel', () => { tapStart = null; });
+  window.addEventListener('pointerup', endTap);
+  window.addEventListener('pointercancel', () => { tapStart = null; });
 }
 
 function teardownExperience() {
@@ -171,6 +179,7 @@ function teardownExperience() {
   mindarThree = null;
   character = null;
   animator = null;
+  tapStart = null;
 }
 
 async function startCamera() {
@@ -189,6 +198,8 @@ async function startCamera() {
     });
 
     const { renderer, scene, camera } = mindarThree;
+    // We do not use CSS3D anchors; the layered CSS3D root must not intercept taps.
+    mindarThree.cssRenderer.domElement.style.pointerEvents = 'none';
     const anchor = mindarThree.addAnchor(0);
     const markerHeight = 1 / config.targetAspect;
 
@@ -226,8 +237,6 @@ async function startCamera() {
       character.visible = false;
       setState('lost');
     };
-
-    setupTapDetection(renderer, camera);
 
     await startWithCameraErrorPassthrough(mindarThree);
     setState('scanning');
@@ -277,6 +286,7 @@ async function init() {
   }
 }
 
+setupTapDetection();
 elements.startButton.addEventListener('click', startCamera);
 elements.retryButton.addEventListener('click', () => {
   if (config && texture) {
