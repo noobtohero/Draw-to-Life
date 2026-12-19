@@ -21,6 +21,7 @@ const elements = {
   loading: document.getElementById('panel-loading'),
   intro: document.getElementById('panel-intro'),
   error: document.getElementById('panel-error'),
+  errorTitle: document.getElementById('error-title'),
   errorMessage: document.getElementById('error-message'),
   startButton: document.getElementById('start-button'),
   retryButton: document.getElementById('retry-button'),
@@ -53,6 +54,7 @@ function setState(nextState, options = {}) {
     elements.scanningText.textContent = nextState === 'lost' ? LOST_TEXT : SCANNING_TEXT;
   }
   if (nextState === 'error') {
+    elements.errorTitle.textContent = options.title ?? "Couldn't open the experience";
     elements.errorMessage.textContent = options.message ?? 'Something went wrong.';
   }
 }
@@ -256,7 +258,7 @@ async function startCamera() {
   } catch (error) {
     console.error('Failed to start AR experience', error);
     teardownExperience();
-    setState('error', { message: describeCameraError(error) });
+    setState('error', { title: 'Camera unavailable', message: describeCameraError(error) });
   }
 }
 
@@ -282,7 +284,7 @@ async function init() {
     setState('intro');
   } catch (error) {
     console.error('Failed to load experience', error);
-    setState('error', { message: error?.message ?? 'Could not load the experience.' });
+    setState('error', { title: "Couldn't open the experience", message: error?.message ?? 'Could not load the experience.' });
   }
 }
 

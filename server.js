@@ -1,4 +1,5 @@
 import express from 'express';
+import multer from 'multer';
 import path from 'node:path';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -6,26 +7,61 @@ import sharp from 'sharp';
 import { renderCardPng } from './src/card-service.js';
 import {
   ASSETS_DIR,
+  CARD_CACHE_LIMIT,
   CHARACTERS_DIR,
+  EXPERIENCE_STATUS,
   MARKER_CHARACTER,
   MARKER_ID,
   MARKER_SOURCE,
   MARKER_TARGET,
+  MAX_QUEUED_BUILDS,
+  MAX_UPLOAD_BYTES,
   PORT,
   PUBLIC_BASE_URL,
   PUBLIC_DIR,
   ROOT_DIR,
   TARGETS_DIR,
+  UPLOAD_RATE_LIMIT,
 } from './src/config.js';
+import {
+  ExperienceValidationError,
+  createExperienceFromUpload,
+  parseSourceKind,
+  toPublicExperience,
+} from './src/experience-service.js';
+import {
+  experiencePaths,
+  getExperience,
+  isValidExperienceId,
+  updateExperience,
+} from './src/experience-store.js';
+import {
+  BuildQueueFullError,
+  enqueueExperienceBuild,
+  queueLength,
+  recoverPendingExperiences,
+} from './src/experience-queue.js';
 
 const NODE_MODULES = path.join(ROOT_DIR, 'node_modules');
 const CARD_DOWNLOAD_NAME = `${MARKER_ID}-card.png`;
 // Vendor libraries are versioned by package-lock.json, so long-lived caching is safe.
 const VENDOR_CACHE = { maxAge: '30d', immutable: true };
-// Cards embed the requesting origin's launch URL; keep only a few rendered
-// variants (one per origin) in memory.
-const CARD_CACHE_LIMIT = 8;
+const MAX_UPLOAD_FIELDS = 4;
+const MAX_UPLOAD_PARTS = 8;
+const MAX_UPLOAD_MB = Math.round(MAX_UPLOAD_BYTES / (1024 * 1024));
+const RATE_LIMIT_PRUNE_THRESHOLD = 1000;
+const RATE_LIMIT_MAX_ENTRIES = 10000;
 const cardCache = new Map();
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: MAX_UPLOAD_BYTES,
+    files: 1,
+    fields: MAX_UPLOAD_FIELDS,
+    parts: MAX_UPLOAD_PARTS,
+  },
+});
 
 // Loaded lazily: keeping top-level await out of this module lets Phusion
 // Passenger (Plesk) load it with require() on Node versions that support
@@ -48,9 +84,15 @@ function resolvePublicBaseUrl(req) {
   return host ? `${req.protocol}://${host}` : `http://localhost:${PORT}`;
 }
 
+function cacheCard(key, card) {
+  if (cardCache.size >= CARD_CACHE_LIMIT) cardCache.clear();
+  cardCache.set(key, card);
+  return card;
+}
+
 async function renderCardForOrigin(origin) {
-  const qrText = `${origin}/ar/${MARKER_ID}`;
-  const cached = cardCache.get(qrText);
+  const key = `${MARKER_ID}|${origin}`;
+  const cached = cardCache.get(key);
   if (cached) return cached;
   const { image, metadata } = await loadMarkerAsset();
   if (!image || !metadata) {
@@ -60,11 +102,35 @@ async function renderCardForOrigin(origin) {
     targetImage: image,
     targetWidth: metadata.width,
     targetHeight: metadata.height,
-    qrText,
+    qrText: `${origin}/ar/${MARKER_ID}`,
   });
-  if (cardCache.size >= CARD_CACHE_LIMIT) cardCache.clear();
-  cardCache.set(qrText, card);
-  return card;
+  return cacheCard(key, card);
+}
+
+async function renderExperienceCard(id, origin) {
+  const key = `${id}|${origin}`;
+  const cached = cardCache.get(key);
+  if (cached) return cached;
+  const { marker } = experiencePaths(id);
+  const image = await readFile(marker);
+  const metadata = await sharp(image).metadata();
+  if (!metadata.width || !metadata.height) {
+    throw new Error('Experience marker image is unreadable');
+  }
+  const card = await renderCardPng({
+    targetImage: image,
+    targetWidth: metadata.width,
+    targetHeight: metadata.height,
+    qrText: `${origin}/ar/${id}`,
+  });
+  return cacheCard(key, card);
+}
+
+function sendCard(res, card, filename) {
+  res.setHeader('Content-Type', 'image/png');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  res.setHeader('Cache-Control', 'no-store');
+  res.send(card);
 }
 
 function logRequest(req, res, startedAt) {
@@ -79,7 +145,50 @@ function securityHeaders(req, res, next) {
   next();
 }
 
-export function createApp() {
+function createRateLimiter({ windowMs, max }) {
+  const hits = new Map();
+  return function rateLimit(req, res, next) {
+    const now = Date.now();
+    if (hits.size > RATE_LIMIT_PRUNE_THRESHOLD) {
+      for (const [key, entry] of hits) {
+        if (entry.resetAt <= now) hits.delete(key);
+      }
+      // Bound memory even if many distinct addresses are active in one window.
+      if (hits.size >= RATE_LIMIT_MAX_ENTRIES) hits.clear();
+    }
+    const key = req.ip ?? 'unknown';
+    const entry = hits.get(key);
+    if (!entry || entry.resetAt <= now) {
+      hits.set(key, { count: 1, resetAt: now + windowMs });
+      return next();
+    }
+    if (entry.count >= max) {
+      const retryAfter = Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
+      res.setHeader('Retry-After', String(retryAfter));
+      return res.status(429).json({ error: 'Too many uploads. Please wait a few minutes and try again.' });
+    }
+    entry.count += 1;
+    return next();
+  };
+}
+
+function handleUploadError(error, res) {
+  if (error instanceof multer.MulterError) {
+    if (error.code === 'LIMIT_FILE_SIZE') {
+      return res.status(413).json({
+        error: `The file is too large. Maximum upload size is ${MAX_UPLOAD_MB} MB.`,
+      });
+    }
+    return res.status(400).json({ error: 'Upload one drawing image in the "drawing" field.' });
+  }
+  console.error('Upload failed', error);
+  return res.status(400).json({ error: 'Upload failed. Please try again.' });
+}
+
+export function createApp(options = {}) {
+  const enqueueBuild = options.enqueueBuild ?? enqueueExperienceBuild;
+  const uploadRateLimit = createRateLimiter(UPLOAD_RATE_LIMIT);
+
   const app = express();
   app.disable('x-powered-by');
   // Plesk and tunnels terminate TLS in front of Node; trust one proxy hop so
@@ -94,32 +203,133 @@ export function createApp() {
 
   app.get('/healthz', (req, res) => res.json({ ok: true }));
 
-  // --- API ------------------------------------------------------------------
-  app.get('/api/ar/:id', async (req, res) => {
-    const { id } = req.params;
-    if (id !== MARKER_ID) {
-      return res.status(404).json({ error: 'Unknown experience' });
-    }
-    if (!existsSync(MARKER_TARGET) || !existsSync(MARKER_CHARACTER)) {
-      return res.status(503).json({
-        error: 'Experience is not ready yet. Run the target compile and character preparation scripts.',
-      });
-    }
-    const { metadata } = await loadMarkerAsset();
-    if (!metadata) {
-      return res.status(500).json({ error: 'Marker image is missing from assets/target' });
-    }
-    return res.json({
-      id,
-      targetSrc: '/media/targets/marker.mind',
-      characterSrc: '/media/characters/dino.png',
-      cardUrl: `/api/cards/${id}`,
-      targetAspect: metadata.width / metadata.height,
+  // --- Upload & per-experience API -------------------------------------------
+  app.post('/api/experiences', uploadRateLimit, (req, res, next) => {
+    upload.single('drawing')(req, res, async (uploadError) => {
+      if (uploadError) return handleUploadError(uploadError, res);
+      try {
+        if (queueLength() >= MAX_QUEUED_BUILDS) {
+          return res.status(503).json({
+            error: 'The preparation queue is full. Please try again in a few minutes.',
+          });
+        }
+        const sourceKind = parseSourceKind(req.body?.sourceKind);
+        const record = await createExperienceFromUpload({
+          buffer: req.file?.buffer,
+          sourceKind,
+        });
+        try {
+          enqueueBuild(record.id);
+        } catch (queueError) {
+          const queueFull = queueError instanceof BuildQueueFullError;
+          const message = queueFull
+            ? queueError.message
+            : 'Could not start preparing this drawing.';
+          await updateExperience(record.id, { status: EXPERIENCE_STATUS.failed, error: message })
+            .catch(() => {});
+          return res.status(queueFull ? 503 : 500).json({ error: message });
+        }
+        return res.status(202).json({
+          ...toPublicExperience(record),
+          statusUrl: `/api/experiences/${record.id}`,
+        });
+      } catch (error) {
+        if (error instanceof ExperienceValidationError) {
+          return res.status(error.statusCode).json({ error: error.message });
+        }
+        return next(error);
+      }
     });
   });
 
-  // Rendered per request origin so a card downloaded from the deployed site or
-  // a LAN/tunnel address always contains a QR for that same address.
+  app.get('/api/experiences/:id', async (req, res) => {
+    const { id } = req.params;
+    if (!isValidExperienceId(id)) {
+      return res.status(404).json({ error: 'Unknown experience' });
+    }
+    const record = await getExperience(id);
+    if (!record) return res.status(404).json({ error: 'Unknown experience' });
+    return res.json(toPublicExperience(record));
+  });
+
+  app.get('/api/experiences/:id/card', async (req, res) => {
+    const { id } = req.params;
+    if (!isValidExperienceId(id)) {
+      return res.status(404).json({ error: 'Unknown experience' });
+    }
+    const record = await getExperience(id);
+    if (!record) return res.status(404).json({ error: 'Unknown experience' });
+    if (record.status === EXPERIENCE_STATUS.failed) {
+      return res.status(409).json({
+        error: record.error ?? 'This experience could not be prepared.',
+      });
+    }
+    if (record.status !== EXPERIENCE_STATUS.ready) {
+      return res.status(409).json({ error: 'This card is not ready yet.' });
+    }
+    const { marker } = experiencePaths(id);
+    if (!existsSync(marker)) {
+      return res.status(503).json({
+        error: 'Card image is missing. Please upload the drawing again.',
+      });
+    }
+    const card = await renderExperienceCard(id, resolvePublicBaseUrl(req));
+    return sendCard(res, card, `draw-to-life-${id}.png`);
+  });
+
+  // --- AR configuration -------------------------------------------------------
+  app.get('/api/ar/:id', async (req, res) => {
+    const { id } = req.params;
+    if (id === MARKER_ID) {
+      if (!existsSync(MARKER_TARGET) || !existsSync(MARKER_CHARACTER)) {
+        return res.status(503).json({
+          error: 'Experience is not ready yet. Run the target compile and character preparation scripts.',
+        });
+      }
+      const { metadata } = await loadMarkerAsset();
+      if (!metadata) {
+        return res.status(500).json({ error: 'Marker image is missing from assets/target' });
+      }
+      return res.json({
+        id,
+        targetSrc: '/media/targets/marker.mind',
+        characterSrc: '/media/characters/dino.png',
+        cardUrl: `/api/cards/${id}`,
+        targetAspect: metadata.width / metadata.height,
+      });
+    }
+
+    if (!isValidExperienceId(id)) {
+      return res.status(404).json({ error: 'Unknown experience' });
+    }
+    const record = await getExperience(id);
+    if (!record) return res.status(404).json({ error: 'Unknown experience' });
+    if (record.status === EXPERIENCE_STATUS.failed) {
+      return res.status(409).json({
+        error: record.error ?? 'This experience could not be prepared.',
+      });
+    }
+    if (record.status !== EXPERIENCE_STATUS.ready) {
+      return res.status(409).json({
+        error: 'This experience is still being prepared. Try again in a moment.',
+      });
+    }
+    const paths = experiencePaths(id);
+    if (!existsSync(paths.target) || !existsSync(paths.character)) {
+      return res.status(503).json({
+        error: 'Experience assets are missing. Please upload the drawing again.',
+      });
+    }
+    return res.json({
+      id,
+      targetSrc: `/media/targets/${id}.mind`,
+      characterSrc: `/media/characters/${id}.png`,
+      cardUrl: `/api/experiences/${id}/card`,
+      targetAspect: record.targetAspect,
+    });
+  });
+
+  // Phase 1 static marker card endpoint (kept for the built-in sample).
   app.get('/api/cards/:id', async (req, res, next) => {
     const { id } = req.params;
     if (id !== MARKER_ID) {
@@ -127,26 +337,28 @@ export function createApp() {
     }
     try {
       const card = await renderCardForOrigin(resolvePublicBaseUrl(req));
-      res.setHeader('Content-Type', 'image/png');
-      res.setHeader('Content-Disposition', `attachment; filename="${CARD_DOWNLOAD_NAME}"`);
-      res.setHeader('Cache-Control', 'no-store');
-      res.send(card);
+      return sendCard(res, card, CARD_DOWNLOAD_NAME);
     } catch (error) {
-      next(error);
+      return next(error);
     }
   });
 
   app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
 
-  // --- Pages ----------------------------------------------------------------
-  app.get('/ar/:id', (req, res) => {
-    if (req.params.id !== MARKER_ID) {
+  // --- Pages ------------------------------------------------------------------
+  app.get('/ar/:id', async (req, res) => {
+    const { id } = req.params;
+    const exists = id === MARKER_ID
+      || (isValidExperienceId(id) && Boolean(await getExperience(id)));
+    if (!exists) {
       return res.status(404).type('text/plain').send('Unknown experience');
     }
     return res.sendFile(path.join(PUBLIC_DIR, 'ar.html'));
   });
 
-  // --- Static assets --------------------------------------------------------
+  app.get('/upload', (req, res) => res.sendFile(path.join(PUBLIC_DIR, 'upload.html')));
+
+  // --- Static assets ----------------------------------------------------------
   app.use(express.static(PUBLIC_DIR, { index: 'index.html' }));
   app.use('/assets', express.static(ASSETS_DIR));
   // Only compiled targets and prepared characters are public; source drawings stay private.
@@ -173,11 +385,17 @@ export function createApp() {
     }
   });
 
+  if (options.recoverPending) {
+    recoverPendingExperiences().catch((error) => {
+      console.error('Failed to recover pending experiences', error);
+    });
+  }
+
   return app;
 }
 
 export function startServer(port = PORT) {
-  const app = createApp();
+  const app = createApp({ recoverPending: true });
   const server = app.listen(port, () => {
     console.log(`Draw to Life listening on port ${server.address().port}`);
     console.log(`AR page: /ar/${MARKER_ID}`);

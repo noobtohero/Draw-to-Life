@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#111827" />
+    <title>Draw to Life · Upload a drawing</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232a9d8f'/%3E%3Ccircle cx='16' cy='16' r='8' fill='%23f2e8cf'/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="/css/style.css?v=3" />
+  </head>
+  <body class="landing upload-page">
+    <main class="landing-card upload-card">
+      <p class="eyebrow">Draw to Life · New experience</p>
+      <h1>Bring your drawing to life</h1>
+      <p class="lede">
+        Upload a photo or scan of a drawing on plain paper. We remove the paper, prepare your
+        character, generate a unique tracking marker, and build a printable card with its own QR code.
+      </p>
+
+      <form id="upload-form" class="upload-form" novalidate>
+        <label class="dropzone" id="dropzone" for="drawing-input">
+          <span class="dropzone-title">Choose a drawing or take a photo</span>
+          <span class="dropzone-hint">PNG or JPEG, up to 12 MB. Plain, evenly lit paper works best.</span>
+          <input id="drawing-input" name="drawing" type="file" accept="image/png,image/jpeg" required />
+        </label>
+
+        <figure id="preview" class="preview" hidden>
+          <img id="preview-image" alt="Preview of the selected drawing" />
+        </figure>
+        <p id="file-meta" class="fineprint file-meta" hidden></p>
+
+        <fieldset class="fieldset">
+          <legend>Background</legend>
+          <label class="choice">
+            <input type="radio" name="sourceKind" value="paper" checked />
+            <span>
+              <strong>Remove paper background</strong>
+              <span class="choice-hint">For a photo or scan of a drawing on plain paper</span>
+            </span>
+          </label>
+          <label class="choice">
+            <input type="radio" name="sourceKind" value="transparent" />
+            <span>
+              <strong>My PNG is already transparent</strong>
+              <span class="choice-hint">Keep the existing transparent background</span>
+            </span>
+          </label>
+        </fieldset>
+
+        <p id="upload-error" class="form-message-error" role="alert" hidden></p>
+        <button id="upload-submit" class="button button-primary" type="submit" disabled>
+          Prepare my experience
+        </button>
+      </form>
+
+      <section id="progress-panel" class="status-panel" role="status" aria-live="polite" hidden>
+        <div class="spinner" aria-hidden="true"></div>
+        <h2 id="progress-title">Preparing your experience…</h2>
+        <p id="progress-detail">
+          Removing the paper background, generating a unique marker, and compiling the AR target.
+          This usually takes 20–60 seconds.
+        </p>
+      </section>
+
+      <section id="result-panel" class="result-panel" aria-live="polite" hidden>
+        <h2>Your experience is ready</h2>
+        <p>
+          Print the card at 100% scale on A6 paper (or fit without cropping the marker), then scan
+          its QR code with your phone.
+        </p>
+        <figure class="card-preview-wrap">
+          <img id="card-preview" class="card-preview" alt="Printable card with the tracking marker and QR code" />
+        </figure>
+        <div class="actions">
+          <a id="card-download" class="button button-primary" href="#" download>Download printable card</a>
+          <a id="open-ar" class="button button-secondary" href="#">Open AR on this device</a>
+        </div>
+        <p class="fineprint">
+          The QR code points to this site. Your camera feed stays on your phone and is never uploaded.
+        </p>
+        <button id="start-over" class="button button-secondary" type="button">Prepare another drawing</button>
+      </section>
+
+      <p class="fineprint"><a href="/">Back to home</a></p>
+    </main>
+    <script type="module" src="/js/upload.js?v=1"></script>
+  </body>
+</html>

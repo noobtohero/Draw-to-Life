@@ -35,7 +35,7 @@ const pems = await selfsigned.generate([{ name: 'commonName', value: 'localhost'
   ],
 });
 
-const server = https.createServer({ key: pems.private, cert: pems.cert }, createApp());
+const server = https.createServer({ key: pems.private, cert: pems.cert }, createApp({ recoverPending: true }));
 server.listen(HTTPS_PORT, '0.0.0.0', () => {
   console.log(`HTTPS dev server listening on port ${HTTPS_PORT}`);
   console.log(`  Desktop: https://localhost:${HTTPS_PORT}/ar/${MARKER_ID}`);

@@ -1,16 +1,16 @@
-# Draw to Life — WebAR Prototype (Phase 1)
+# Draw to Life — WebAR Prototype (Phase 2)
 
-A mobile-browser WebAR proof of concept: print a marker card, open the AR page on your phone,
-point the camera at the card, and a transparent dinosaur PNG appears anchored to the marker with
-an idle bounce and a tap-to-jump animation.
+A mobile-browser WebAR proof of concept: upload a drawing, print its unique card with a QR code,
+scan the QR with your phone, point the camera at the card, and a transparent character appears
+anchored to the marker with an idle bounce and a tap-to-jump animation.
 
-Phase 1 scope only — one predefined marker and one character. Upload, per-experience QR codes and
-the experience store arrive in Phase 2.
+Phase 2 adds the upload page, background removal, per-experience opaque IDs, a unique generated
+handler marker per experience, per-experience MindAR target compilation and printable cards. The
+Phase 1 sample (`/ar/marker`, `/api/cards/marker`) still works unchanged.
 
 ## Requirements
 
-- **Node.js 22+** locally (the specification targets Node.js 24 for deployment; no API in use
-  requires 24).
+- **Node.js 22+** locally (the specification targets Node.js 24 for deployment).
 - No native build toolchain: `canvas` is pinned to v3 (prebuilt binaries) via an npm `override`
   so MindAR's Node compiler runs without Visual Studio on Windows.
 
@@ -21,25 +21,98 @@ npm install
 npm start
 ```
 
-Then open <http://localhost:3000/>. A laptop camera can be used on the AR page for a quick check,
-but real testing needs a phone over HTTPS.
+Then open <http://localhost:3000/upload> and upload a PNG or JPEG drawing. A laptop camera can be
+used on the AR page for a quick check, but real testing needs a phone over HTTPS.
 
-Generated assets are already committed, so after `npm install` the experience runs as-is. To
-regenerate them:
+Generated sample assets are already committed, so after `npm install` the built-in sample runs
+as-is. To regenerate them:
 
 | Command | What it does |
 | --- | --- |
-| `npm run make-marker` | Draws the deterministic 1200×800 marker → `assets/target/marker.png` |
-| `npm run compile-target` | Compiles the marker to MindAR format → `storage/targets/marker.mind` |
+| `npm run make-marker` | Draws the deterministic 1200×800 sample marker → `assets/target/marker.png` |
+| `npm run compile-target` | Compiles the sample marker to MindAR format → `storage/targets/marker.mind` |
 | `npm run make-sample-drawing` | Draws the stand-in paper drawing → `assets/drawings/sample-dino.png` |
 | `npm run prepare-character` | Removes the paper background → `storage/characters/dino.png` |
 | `npm run make-card -- --url <launch-url>` | Builds the A6 300 DPI printable PNG → `storage/cards/marker-card.png` |
 | `npm run dev:https` | Serves the app over HTTPS on the LAN with a self-signed certificate (phone testing) |
-| `npm test` | Runs the Node test suite |
+| `npm test` | Runs the Node test suite (37 tests) |
 
 The `canvas` override exists because `mind-ar@1.2.5` declares `canvas@^2`, which has no prebuilt
 binaries for Node 22 on Windows; its Node compiler only uses `createCanvas`/`loadImage`, which are
 compatible with `canvas@3`.
+
+## How a user experience works
+
+1. **Upload** — `GET /upload` is a mobile-first page (file picker / camera, preview, background
+   option, progress and result panels). `POST /api/experiences` accepts `multipart/form-data` with
+   one `drawing` file and optional `sourceKind`:
+   - `paper` (default): a photo or scan of a drawing on plain paper. The upload is auto-rotated,
+     flattened onto white, capped at 1600px and stored as a private PNG. Background removal runs
+     during preparation.
+   - `transparent`: an already-prepared transparent PNG. Opaque images are rejected with a
+     readable message. The normalized transparent PNG is used as the character directly.
+2. **Validation** — only PNG/JPEG bytes that `sharp` can decode are accepted: 12 MB upload limit,
+   40,000,000 pixel cap (decompression-bomb guard), minimum 32px per side, animated images
+   rejected. Failures return 4xx JSON with a readable `error`; uploads are rate-limited per client
+   IP (12 per 10 minutes).
+3. **Store** — each upload gets an opaque, unguessable 16-hex-character ID (8 random bytes) and a
+   JSON record under `storage/experiences/<id>.json`, saved atomically. The normalized upload is
+   stored at `storage/drawings/<id>.png` and is **never served publicly**.
+4. **Background preparation** — the server enqueues the ID in an in-memory queue (cap 20 including
+   the running build, concurrency 1). A worker spawns `node scripts/build-experience.mjs <id>` in a
+   child process so MindAR's pure-JS feature extraction never blocks HTTP requests. Status moves
+   `uploaded → preparing → ready` (or `failed` with a user-safe `error`). Pending records are
+   re-queued automatically when the server starts.
+   The build:
+   - removes the paper background (`src/image-service.js` heuristic) or keeps the transparent
+     upload, writing `storage/characters/<id>.png`;
+   - deterministically generates a unique high-feature 1200×800 marker PNG seeded from the
+     experience ID (`src/marker-service.js`), written to `storage/markers/<id>.png`;
+   - compiles that marker with MindAR `OfflineCompiler` into `storage/targets/<id>.mind`.
+   Timeout is 240 seconds; failures are recorded as a readable message.
+5. **Polling** — `upload.js` polls `GET /api/experiences/:id` every 1.5 s. When `ready`, the page
+   shows the printable card preview, a download link and an **Open AR on this device** link.
+6. **AR** — `GET /ar/:id` serves the AR page for any existing experience. It reads
+   `GET /api/ar/:id` for the compiled target, prepared character, card URL and target aspect. The
+   page loads `/media/targets/<id>.mind` and `/media/characters/<id>.png`. Camera access is only
+   requested after tapping **Start camera**.
+7. **Card** — `GET /api/experiences/:id/card` returns an A6 300 DPI PNG containing the
+   experience's marker and a QR code pointing to `<origin>/ar/<id>`. Cards are rendered per
+   requesting origin (honouring `X-Forwarded-Proto`/`X-Forwarded-Host` behind one trusted proxy,
+   or `PUBLIC_BASE_URL` if set) and cached in memory by `(id, origin)` up to 32 entries.
+
+### Decisions and MVP assumptions
+
+- **Printable card is PNG (300 DPI A6), not PDF.** It prints correctly at 100% scale.
+- **The tracking target is a unique generated marker per experience**, not the user's drawing
+  itself. This keeps tracking reliable regardless of drawing quality and lets any drawing become
+  the animated character.
+- **Background removal is a heuristic** (paper-colour flood fill from the border). Photos with
+  shadows, gradients, textured or coloured paper can leave halos or erase light strokes; the UI
+  offers the **transparent PNG** fallback for prepared art. No ML segmentation is included.
+- **Preparation is asynchronous and single-instance.** The queue lives in process memory and
+  records/assets live on local disk; it is designed for the single Plesk Node instance, not
+  horizontally scaled servers. Real compiles take roughly 30–45 seconds each.
+- **No automatic cleanup/expiry yet.** Uploads, characters, markers, targets and records
+  accumulate under `storage/` (runtime files are gitignored; the Phase 1 sample files remain
+  tracked).
+- **Rate limiting is in-memory** per client IP and resets on restart; it is a lightweight abuse
+  guard, not a full quota system.
+
+## Security notes
+
+- Only PNG/JPEG content that sharp can decode is accepted; sharp `limitInputPixels` + explicit
+  dimension/limit checks guard against decompression bombs; multer imposes file count, field count,
+  parts count and file-size limits.
+- IDs are opaque random hex and strictly validated (`/^[a-f0-9]{16}$/`) before any path is built;
+  paths are always derived from the validated ID, never from user-supplied file names.
+- Source drawings (`storage/drawings`) and experience records (`storage/experiences`) are not
+  mounted publicly. Only the compiled target, prepared character and rendered card are exposed via
+  their ID-scoped routes. Source file names/messages never leak filesystem paths.
+- `POST /api/experiences` is rate-limited; upload errors and preparation errors are readable but
+  generic (internal errors are logged server-side without exposing user image content).
+- Request logging records method, path, status and duration only. Camera video never leaves the
+  phone.
 
 ## Testing on a phone
 
@@ -51,10 +124,10 @@ A phone cannot reach `localhost`, and mobile browsers only expose the camera ove
 npm run dev:https
 ```
 
-This prints HTTPS URLs for every LAN IPv4 address of this computer, for example
-`https://192.168.1.20:3443/ar/marker`. Open that URL on the iPhone, accept the self-signed
-certificate warning once, tap **Start camera**, and allow the camera. Download the matching card
-from `https://192.168.1.20:3443/api/cards/marker` — its QR encodes that exact LAN HTTPS address.
+This prints HTTPS URLs for every LAN IPv4 address, for example `https://192.168.1.20:3443/upload`.
+Open it on the iPhone, upload a drawing, tap **Prepare my experience**, wait for the result, then
+download the card from the result panel (or open the AR link directly). Tapping **Start camera**
+asks for camera permission.
 
 Notes:
 - The certificate covers `localhost`, `127.0.0.1` and all LAN IPv4 addresses at startup. If the
@@ -71,8 +144,7 @@ cloudflared tunnel --url http://localhost:3000
 # Terminal 2 — start the server
 npm start
 
-# Then open the tunnel URL and download the card from it:
-#   https://YOUR-TUNNEL-HOST/api/cards/marker
+# Open https://YOUR-TUNNEL-HOST/upload and use the flow there.
 ```
 
 ### Option C — Plesk / any HTTPS deployment
@@ -80,39 +152,42 @@ npm start
 Deploy the repo to Plesk's Node.js hosting (application root = repo root, Node 22 or 24, run
 `npm install`). Plesk serves Node apps through Phusion Passenger, which loads the startup file
 with CommonJS `require()` — so set the **Application Startup File to `server.cjs`**. That tiny
-CommonJS wrapper dynamically imports the ESM `server.js`, which starts listening by itself.
+CommonJS wrapper dynamically imports the ESM `server.js`, which starts listening by itself. The
+server uses `process.env.PORT` when provided.
 
-The app reads `PORT` from the environment and trusts one TLS-terminating proxy hop, so
-`X-Forwarded-Proto` is respected. Visit `https://YOUR-DOMAIN/ar/marker` on the iPhone and download
-the card from `https://YOUR-DOMAIN/api/cards/marker`.
+The app trusts one TLS-terminating proxy hop, so `X-Forwarded-Proto` is respected. Visit
+`https://YOUR-DOMAIN/upload` on the phone, then print the card from the result panel at **100% scale
+on A6 paper** (or A4 without cropping the marker).
 
 ### How the card QR gets its URL
 
-`GET /api/cards/marker` renders the card per request using the requesting origin (scheme + host,
-honouring `X-Forwarded-Proto` / `X-Forwarded-Host`) unless `PUBLIC_BASE_URL` is set. So a card
-downloaded from whichever URL you are actually using always has a matching QR; rendered variants
-are cached in memory (up to 8). `npm run make-card -- --url <launch-url>` still produces a static
-file and defaults to `PUBLIC_BASE_URL`, or `http://localhost:$PORT` when neither is available.
+Cards — both the Phase 1 sample and per-experience cards — are rendered per request using the
+requesting origin (scheme + host, honouring `X-Forwarded-Proto` / `X-Forwarded-Host`) unless
+`PUBLIC_BASE_URL` is set. A card downloaded from whichever URL you are actually using always has a
+matching QR; rendered variants are cached in memory (up to 32). `npm run make-card -- --url
+<launch-url>` still produces a static sample card and defaults to `PUBLIC_BASE_URL`, or
+`http://localhost:$PORT` when neither is available.
 
-Print the card at **100% scale on A6 paper** (or A4 without cropping the marker). The marker region
-is rendered at the exact aspect ratio of the image that was compiled into `marker.mind`; the QR
-code sits outside it. Scan the QR code to open the AR page, tap **Start camera**, allow camera
-access, and point at the marker.
-
-If you change the marker (`assets/target/marker.png`), re-run `npm run compile-target` so the
-compiled target matches the new printed card.
+Scan the QR code to open the AR page, tap **Start camera**, allow camera access, and point at the
+marker. If you regenerate the sample marker (`assets/target/marker.png`), re-run
+`npm run compile-target` so the compiled target matches the printed sample card.
 
 ### Device test checklist
 
-- [ ] QR code opens the AR page over HTTPS.
-- [ ] The page shows instructions and does not request the camera until **Start camera** is tapped.
+- [ ] Upload page works on the phone: choose/take a photo, see preview, submit, see progress.
+- [ ] Preparation reaches **ready** and shows the printable card preview and AR link.
+- [ ] Download/print the card at 100% scale; QR code opens `/ar/<id>` over HTTPS.
+- [ ] The AR page shows instructions and does not request the camera until **Start camera** is
+      tapped.
 - [ ] Denying camera permission shows a readable error and **Try again** works after re-allowing.
-- [ ] The dinosaur appears anchored on the marker with an idle bounce.
-- [ ] Tapping the dinosaur triggers a jump, then idle resumes.
-- [ ] Moving the camera away shows the "Card lost" hint and hides the character; returning restores it.
+- [ ] The character appears anchored on the printed card with an idle bounce.
+- [ ] Tapping the character triggers a jump, then idle resumes.
+- [ ] Moving the camera away shows the "Card lost" hint and hides the character; returning
+      restores it.
+- [ ] Uploading a plain blank page or failed drawing shows a readable preparation error.
 - [ ] Test under different lighting, distances, glare and paper finishes.
 
-## Preparing your own drawing
+## Preparing your own drawing (CLI alternative to the upload page)
 
 Any PNG/JPEG photo or scan of a drawing on plain, evenly lit paper works as input:
 
@@ -122,7 +197,7 @@ npm run prepare-character -- --input path/to/drawing.png
 npm run prepare-character -- --input path/to/photo.jpg --low 24 --high 56 --paper "#f0e6cc" --debug-mask storage/cards/mask-preview.png
 ```
 
-How it works (`src/image-service.js`):
+How the paper-removal heuristic works (`src/image-service.js`):
 
 1. Auto-rotates, downsizes to 1600px max, flattens transparency.
 2. Estimates the paper colour as the median of border pixels.
@@ -133,16 +208,16 @@ How it works (`src/image-service.js`):
    transparent padding.
 
 **Limitations:** shadows, gradients, textured or coloured paper can leave halos or erase parts of
-light drawings. Tune `--low`/`--high`, or replace `storage/characters/dino.png` manually with your
-own transparent PNG (keep it reasonably wrapped in alpha around the character). Manual
-replacement is always acceptable for Phase 1.
+light drawings. On the upload page, choose **My PNG is already transparent** to skip the heuristic
+for a prepared transparent PNG.
 
 ## AR behaviour
 
 `public/ar.html` + `public/js/ar.js`:
 
 - **States:** loading → intro (Start camera) → scanning → tracking; tracking loss shows a
-  "Card lost" hint and hides the character; camera or load failures show a readable error with
+  "Card lost" hint and hides the character; camera failures show **Camera unavailable**, load or
+  not-ready failures show **Couldn't open this experience**, each with a readable message and
   **Try again**.
 - **MindAR** (`mindar-image-three` via the page's import map) tracks the compiled marker; its
   built-in UI is disabled because the page renders its own overlays.
@@ -159,47 +234,69 @@ replacement is always acceptable for Phase 1.
 Three.js is pinned to `0.152.2` because `mindar@1.2.5` uses `sRGBEncoding` /
 `renderer.outputEncoding`, which newer three releases removed.
 
-## Server API (Phase 1)
+## Server API (Phase 2)
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `GET` | `/` | Landing page with links to the AR page and card download |
-| `GET` | `/ar/:id` | AR experience page; only `marker` exists in Phase 1 |
-| `GET` | `/api/ar/:id` | Safe config: target URL, character URL, card URL, marker aspect |
-| `GET` | `/api/cards/:id` | Downloads the printable card PNG rendered for the requesting origin |
+| `GET` | `/` | Landing page with upload and sample links |
+| `GET` | `/upload` | Upload page |
+| `POST` | `/api/experiences` | Upload a drawing (`multipart/form-data`, field `drawing`, optional `sourceKind`); returns `202` with `{ id, status, createdAt, updatedAt, statusUrl }` |
+| `GET` | `/api/experiences/:id` | Status poll; when `ready` adds `arUrl`, `cardUrl`, `targetAspect`; when `failed` adds `error` |
+| `GET` | `/api/experiences/:id/card` | Printable A6 300 DPI PNG card for the requesting origin (409 until ready/failed info, 404 unknown) |
+| `GET` | `/ar/:id` | AR page for `marker` or any existing experience (404 unknown) |
+| `GET` | `/api/ar/:id` | Safe AR config: `targetSrc`, `characterSrc`, `cardUrl`, `targetAspect` (404 unknown, 409 not ready, 422 failed) |
+| `GET` | `/api/cards/marker` | Phase 1 sample card PNG for the requesting origin |
 | `GET` | `/healthz` | Liveness check |
 
 Static mounts expose `public/`, `assets/`, compiled targets (`/media/targets`), prepared characters
 (`/media/characters`) and browser vendor modules (`/vendor/three`, `/vendor/three-addons`,
-`/vendor/mind-ar`). Source drawings and tuning data are not served as user uploads (Phase 2 adds
-the upload path and the experience store).
+`/vendor/mind-ar`). Uploaded source drawings under `storage/drawings` are not mounted.
 
 ## Project layout
 
 ```text
-package.json             ESM, Node >=22; canvas override for MindAR's Node compiler
-server.cjs               Plesk/Passenger CommonJS startup wrapper (imports server.js)
-server.js                Express 5 server, static mounts, API, request logging
-src/config.js            Paths, env, tuning constants (no magic values in logic)
-src/image-service.js     Paper-background removal (sharp)
-src/qr-service.js        QR PNG generation (qrcode)
-src/card-service.js      Card layout + PNG composition (sharp)
-public/                  Landing page, AR page, CSS, ar.js, animation.js
-assets/                  Marker source image, sample drawing
-storage/                 Generated targets, characters, cards
-scripts/                 make-marker, compile-target, make-sample-drawing, prepare-character, make-card
-test/                    node:test suites
+package.json                ESM, Node >=22; canvas override for MindAR's Node compiler
+server.cjs                  Plesk/Passenger CommonJS startup wrapper (imports server.js)
+server.js                   Express 5 app: routes, upload API, card cache, static mounts, recovery
+src/config.js               Paths, env, limits, tuning constants (no magic values in logic)
+src/image-service.js        Paper-background removal (sharp)
+src/marker-service.js       Deterministic high-feature marker SVG/PNG generator
+src/experience-store.js     Atomic JSON store, opaque IDs, per-experience paths
+src/experience-service.js   Upload validation/normalization and public status payloads
+src/experience-builder.js   Character + marker + MindAR target build pipeline
+src/experience-queue.js     Serial child-process build queue and startup recovery
+src/qr-service.js           QR PNG generation (qrcode)
+src/card-service.js         Card layout + PNG composition (sharp)
+public/                     Landing, upload and AR pages, CSS, ar.js, upload.js, animation.js
+assets/                     Sample marker source image, sample drawing
+storage/                    Runtime uploads/targets/characters/markers/cards/experiences (gitignored
+                            except Phase 1 sample files)
+scripts/                    make-marker, compile-target, make-sample-drawing, prepare-character,
+                            make-card, build-experience, dev-https
+test/                       node:test suites
 ```
 
 ## Verification status
 
-- `npm test` — 19 tests: animation state machine, paper removal on synthetic images, card layout
-  and 300 DPI output, compiled target format/aspect, HTTP routes, per-origin card rendering and
-  asset serving.
-- `npm run compile-target` — verified locally: 1200×800 marker compiled to a ~740 KB `.mind` in
-  about 21 seconds (pure-JS TensorFlow; the startup banner is expected).
-- `npm run dev:https` — verified locally: self-signed certificate includes `localhost`, `127.0.0.1`
-  and the LAN IPv4 address; `/ar/marker` and `/api/cards/marker` respond over HTTPS.
-- `npm audit --omit=dev` — 0 vulnerabilities (sharp upgraded to 0.35.6).
-- **Not yet verified:** camera permission and tracking on physical Android/iOS devices, printed
-  card tracking quality, and Plesk deployment. Those are the remaining Phase 1 exit criteria.
+- **Phase 1 human test:** passed on a real iPhone (2026-12-19) after deployment — QR scan, camera
+  permission, marker tracking, idle bounce and tap-to-jump were confirmed. The tap fix
+  (MindAR CSS3D overlay no longer swallows pointer events) is live on production.
+- `npm test` — 37 tests pass: animation state machine, paper removal on synthetic images, card
+  layout and 300 DPI output, compiled target format/aspect, marker determinism (default marker
+  byte-identical to the committed sample), upload validation, experience store/paths, build
+  pipeline (fake compiler), HTTP API states, per-origin card rendering, rate limiting and asset
+  serving.
+- `npm audit --omit=dev` — 0 vulnerabilities (sharp 0.35.6, mindar 1.2.5, multer added).
+- **Local real compile:** uploading `assets/drawings/sample-dino.png` via `POST /api/experiences`
+  produced a real 1200×800 marker, character and `.mind` target in ~40 seconds; status progressed
+  `uploaded → preparing → ready`, the card PNG was served and its QR decoded to the expected
+  `/ar/<id>` URL.
+- **Local browser checks (Chromium):** the upload page flow (file pick, preview, submit, progress,
+  result panel with card and links) worked with no console errors; a generated experience's AR
+  page loaded its own compiled target with a fake camera showing the generated marker, reached
+  tracking, and a synthetic tap reached the AR canvas with no console errors.
+- **Production deploy:** Plesk auto-deploy from `main` was verified for Phase 1. Per-experience
+  upload/compile on Plesk is verified after each deploy per the report accompanying this change.
+- **Not yet verified on a real phone:** the Phase 2 upload flow end-to-end on iPhone, printed
+  per-experience card tracking under real lighting/paper conditions. Those are the remaining
+  manual checks.

@@ -155,3 +155,14 @@ vite.config.ts.timestamp-*
 .nx/cache
 .nx/workspace-data
 .nx/migrate-runs
+
+# Runtime uploads and per-experience generated assets (keep Phase 1 sample only)
+storage/drawings/
+storage/experiences/
+storage/markers/
+storage/characters/*
+!storage/characters/dino.png
+storage/targets/*
+!storage/targets/marker.mind
+storage/cards/*
+!storage/cards/marker-card.png

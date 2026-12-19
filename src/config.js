@@ -9,6 +9,11 @@ export const STORAGE_DIR = path.join(ROOT_DIR, 'storage');
 export const TARGETS_DIR = path.join(STORAGE_DIR, 'targets');
 export const CHARACTERS_DIR = path.join(STORAGE_DIR, 'characters');
 export const CARDS_DIR = path.join(STORAGE_DIR, 'cards');
+export const DRAWINGS_DIR = path.join(STORAGE_DIR, 'drawings');
+export const EXPERIENCES_DIR = path.join(STORAGE_DIR, 'experiences');
+// Marker source images for user-created experiences (private; only the compiled
+// .mind and the rendered card are exposed).
+export const MARKERS_DIR = path.join(STORAGE_DIR, 'markers');
 export const MARKER_SOURCE_DIR = path.join(ASSETS_DIR, 'target');
 export const SAMPLE_DRAWING_DIR = path.join(ASSETS_DIR, 'drawings');
 
@@ -61,4 +66,39 @@ export const CARD_LAYOUT_MM = Object.freeze({
   targetWidth: 89,
   qrSize: 34,
   gapBelowTarget: 6,
+});
+// Per-origin cards are cached in memory; bound the cache so many generated
+// experiences cannot grow it without limit.
+export const CARD_CACHE_LIMIT = 32;
+
+// --- Phase 2: uploads and per-experience preparation ---------------------------
+export const MAX_UPLOAD_BYTES = 12 * 1024 * 1024; // multipart request limit
+// Guard against decompression bombs before sharp decodes user pixels.
+export const MAX_INPUT_PIXELS = 40_000_000;
+export const MIN_IMAGE_DIMENSION = 32;
+// Stored source images and generated characters are capped like paper removal.
+export const MAX_SOURCE_DIMENSION = PAPER_REMOVAL_DEFAULTS.maxDimension;
+
+// Opaque, URL-safe IDs: 8 random bytes -> 16 lowercase hex characters.
+export const EXPERIENCE_ID_BYTES = 8;
+export const EXPERIENCE_ID_PATTERN = /^[a-f0-9]{16}$/;
+export const EXPERIENCE_STATUS = Object.freeze({
+  uploaded: 'uploaded',
+  preparing: 'preparing',
+  ready: 'ready',
+  failed: 'failed',
+});
+export const SOURCE_KINDS = Object.freeze({
+  paper: 'paper', // photo/scan on plain paper; background removal heuristic runs
+  transparent: 'transparent', // already-prepared transparent PNG
+});
+
+// Background compilation runs in a child process, one at a time, so mind-ar's
+// pure-JS feature extraction never blocks HTTP requests.
+export const MAX_QUEUED_BUILDS = 20;
+export const BUILD_TIMEOUT_MS = 240_000;
+// Lightweight in-memory upload throttle per client IP.
+export const UPLOAD_RATE_LIMIT = Object.freeze({
+  windowMs: 10 * 60 * 1000,
+  max: 12,
 });
