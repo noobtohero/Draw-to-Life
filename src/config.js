@@ -55,17 +55,23 @@ export const PAPER_REMOVAL_DEFAULTS = Object.freeze({
   trimPaddingPx: 24,
 });
 
-// --- Printable card layout ----------------------------------------------------
-// The target is rendered at the exact compiled aspect ratio; the QR sits outside
-// the target region so it never has to be part of the .mind compilation.
+// --- Printable trading-card layout --------------------------------------------
+// A6 portrait trading-card frame: title bar, character art window, tracking
+// marker at the exact compiled aspect ratio, and a QR/text box. The QR and
+// caption sit outside the marker region so they never have to be compiled.
 export const CARD_DPI = 300;
 export const CARD_LAYOUT_MM = Object.freeze({
   width: 105, // A6 portrait
   height: 148,
-  margin: 8,
-  targetWidth: 89,
-  qrSize: 34,
-  gapBelowTarget: 6,
+  margin: 4, // outer card frame inset from the print edge
+  contentInset: 8, // inner content edge
+  cornerRadius: 4,
+  titleHeight: 9,
+  artHeight: 35,
+  targetWidth: 84,
+  gap: 2,
+  qrSize: 25,
+  bottomHeight: 28,
 });
 // Per-origin cards are cached in memory; bound the cache so many generated
 // experiences cannot grow it without limit.
@@ -107,9 +113,13 @@ export const BACKGROUND_REMOVAL_MODES = Object.freeze({
   ml: 'ml',
   heuristic: 'heuristic',
 });
-export const BACKGROUND_REMOVAL_MODE = BACKGROUND_REMOVAL_MODES[
-  process.env.BACKGROUND_REMOVAL ?? BACKGROUND_REMOVAL_MODES.auto
-];
+// Prototype default: deterministic script first for human evaluation. Set
+// BACKGROUND_REMOVAL=auto (client or server ML with heuristic fallback) or =ml.
+const requestedBackgroundRemoval = process.env.BACKGROUND_REMOVAL
+  ?? BACKGROUND_REMOVAL_MODES.heuristic;
+export const BACKGROUND_REMOVAL_MODE = Object.values(BACKGROUND_REMOVAL_MODES).includes(requestedBackgroundRemoval)
+  ? requestedBackgroundRemoval
+  : BACKGROUND_REMOVAL_MODES.heuristic;
 export const MODELS_DIR = path.join(STORAGE_DIR, 'models');
 // ISNet general-use, weight-only int8 ONNX (MIT). First use downloads ~44 MB
 // into MODELS_DIR; model inference runs on CPU in the build child process.

@@ -7,6 +7,8 @@ import sharp from 'sharp';
 import { renderCardPng } from './src/card-service.js';
 import {
   ASSETS_DIR,
+  BACKGROUND_REMOVAL_MODE,
+  BACKGROUND_REMOVAL_MODES,
   CARD_CACHE_LIMIT,
   CHARACTERS_DIR,
   EXPERIENCE_STATUS,
@@ -103,6 +105,7 @@ async function renderCardForOrigin(origin) {
     targetWidth: metadata.width,
     targetHeight: metadata.height,
     qrText: `${origin}/ar/${MARKER_ID}`,
+    characterImage: await readFile(MARKER_CHARACTER),
   });
   return cacheCard(key, card);
 }
@@ -111,8 +114,9 @@ async function renderExperienceCard(id, origin) {
   const key = `${id}|${origin}`;
   const cached = cardCache.get(key);
   if (cached) return cached;
-  const { marker } = experiencePaths(id);
+  const { marker, character } = experiencePaths(id);
   const image = await readFile(marker);
+  const characterImage = await readFile(character);
   const metadata = await sharp(image).metadata();
   if (!metadata.width || !metadata.height) {
     throw new Error('Experience marker image is unreadable');
@@ -122,6 +126,7 @@ async function renderExperienceCard(id, origin) {
     targetWidth: metadata.width,
     targetHeight: metadata.height,
     qrText: `${origin}/ar/${id}`,
+    characterImage,
   });
   return cacheCard(key, card);
 }
@@ -202,6 +207,15 @@ export function createApp(options = {}) {
   app.use(securityHeaders);
 
   app.get('/healthz', (req, res) => res.json({ ok: true }));
+
+  // Runtime feature flags for the upload page (no user data or secrets).
+  app.get('/api/config', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      backgroundRemoval: BACKGROUND_REMOVAL_MODE,
+      clientBackgroundRemoval: BACKGROUND_REMOVAL_MODE !== BACKGROUND_REMOVAL_MODES.heuristic,
+    });
+  });
 
   // --- Upload & per-experience API -------------------------------------------
   app.post('/api/experiences', uploadRateLimit, (req, res, next) => {

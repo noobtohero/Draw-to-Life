@@ -36,6 +36,13 @@ let pollTimer = null;
 let pollAttempts = 0;
 
 // --- Client-side background removal (best effort) ----------------------------
+// Disabled in the default heuristic-first mode; the server config endpoint
+// enables it when BACKGROUND_REMOVAL is auto or ml.
+let clientMlEnabled = false;
+const clientConfigReady = fetch('/api/config', { cache: 'no-store' })
+  .then((response) => (response.ok ? response.json() : null))
+  .then((config) => { clientMlEnabled = Boolean(config?.clientBackgroundRemoval); })
+  .catch(() => {});
 let bgWorker = null;
 let bgRequestId = 1;
 const bgPending = new Map();
@@ -138,6 +145,8 @@ async function fileHasUsefulTransparency(file) {
 }
 
 async function removeBackgroundOnClient(file, onStage) {
+  await clientConfigReady;
+  if (!clientMlEnabled) return file;
   if (typeof Worker === 'undefined' || typeof WebAssembly === 'undefined') return file;
   try {
     if (await fileHasUsefulTransparency(file)) return file;

@@ -198,7 +198,11 @@ test('unknown and malformed experience ids return 404', async () => {
   }
 });
 
-test('upload and sample pages are served', async () => {
+test('upload and sample pages are served with heuristic-first runtime config', async () => {
+  const config = await fetch(`${baseUrl}/api/config`).then((response) => response.json());
+  assert.equal(config.backgroundRemoval, 'heuristic');
+  assert.equal(config.clientBackgroundRemoval, false);
+
   const uploadPage = await fetch(`${baseUrl}/upload`);
   assert.equal(uploadPage.status, 200);
   const html = await uploadPage.text();

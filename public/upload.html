@@ -31,9 +31,9 @@
         <p id="file-meta" class="fineprint file-meta" hidden></p>
 
         <p class="fineprint">
-          Transparent PNGs keep their transparency. Photos and opaque PNGs on plain paper have the
-          background removed automatically: on your device with a cached AI model when supported,
-          otherwise on the server (AI with a paper-colour fallback).
+          Transparent PNGs keep their transparency. Photos and opaque PNGs on plain paper have a
+          plain-paper background removed automatically. If a photo has shadows or coloured paper,
+          upload a prepared transparent PNG for the cleanest result.
         </p>
 
         <p id="upload-error" class="form-message-error" role="alert" hidden></p>
@@ -66,13 +66,13 @@
         </div>
         <p class="fineprint">
           The QR code points to this site. Your camera feed stays on your phone and is never uploaded.
-          Background removal runs on your device when supported; the AI model is cached in your browser.
+          Background removal keeps your drawing on this service.
         </p>
         <button id="start-over" class="button button-secondary" type="button">Prepare another drawing</button>
       </section>
 
       <p class="fineprint"><a href="/">Back to home</a></p>
     </main>
-    <script type="module" src="/js/upload.js?v=1"></script>
+    <script type="module" src="/js/upload.js?v=2"></script>
   </body>
 </html>
