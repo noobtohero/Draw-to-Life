@@ -1,13 +1,14 @@
 # Draw to Life — WebAR Prototype (Phase 2)
 
 A mobile-browser WebAR proof of concept: upload a drawing, print its unique card with a QR code,
-scan the QR with your phone, point the camera at the card, and a transparent character appears
-anchored to the marker with an idle bounce and a tap-to-jump animation.
+scan the QR with your phone, lay the card flat on a table, point the camera at it, and a
+transparent character stands upright on the card with an idle bounce and a tap-to-jump animation.
 
 Phase 2 adds the upload page, heuristic-first background removal (with an optional ML path),
-per-experience opaque IDs, a unique generated handler marker per experience, per-experience
-MindAR target compilation, and trading-card style printable cards that show the processed drawing.
-The Phase 1 sample (`/ar/marker`, `/api/cards/marker`) keeps working with the new card design.
+per-experience opaque IDs, a theme extracted from each processed drawing, a unified tracking
+artwork that blends the character into its generated secret marker, per-experience MindAR target
+compilation, and themed trading-card style printable cards. The Phase 1 sample (`/ar/marker`,
+`/api/cards/marker`) uses the same unified-artwork design.
 
 ## Requirements
 
@@ -30,14 +31,14 @@ as-is. To regenerate them:
 
 | Command | What it does |
 | --- | --- |
-| `npm run make-marker` | Draws the deterministic 1200×800 sample marker → `assets/target/marker.png` |
-| `npm run compile-target` | Compiles the sample marker to MindAR format → `storage/targets/marker.mind` |
+| `npm run make-marker` | Blends the processed dino into its themed tracking artwork → `assets/target/marker.png` (1200×800) |
+| `npm run compile-target` | Compiles that unified artwork to MindAR format → `storage/targets/marker.mind` |
 | `npm run make-sample-drawing` | Draws the stand-in paper drawing → `assets/drawings/sample-dino.png` |
 | `npm run prepare-character` | Removes the paper background → `storage/characters/dino.png` |
-| `npm run make-card -- --url <launch-url> [--character <png>]` | Builds the A6 300 DPI trading-card PNG → `storage/cards/marker-card.png` (defaults to the processed dino character) |
+| `npm run make-card -- --url <launch-url>` | Builds the themed A6 300 DPI trading-card PNG → `storage/cards/marker-card.png` |
 | `npm run fetch-bg-model` | Optional: downloads/caches the server ML background-removal model into `storage/models/` (gitignored) |
 | `npm run dev:https` | Serves the app over HTTPS on the LAN with a self-signed certificate (phone testing) |
-| `npm test` | Runs the Node test suite (42 tests) |
+| `npm test` | Runs the Node test suite (49 tests) |
 
 The `canvas` override exists because `mind-ar@1.2.5` declares `canvas@^2`, which has no prebuilt
 binaries for Node 22 on Windows; its Node compiler only uses `createCanvas`/`loadImage`, which are
@@ -82,9 +83,14 @@ compatible with `canvas@3`.
      (`src/ml-background-removal.js`) and falls back to the heuristic; `=ml` uses ML only.
      Transparent uploads skip removal and keep the normalized PNG;
    - writes the transparent character to `storage/characters/<id>.png`;
-   - deterministically generates a unique high-feature 1200×800 marker PNG seeded from the
-     experience ID (`src/marker-service.js`), written to `storage/markers/<id>.png`;
-   - compiles that marker with MindAR `OfflineCompiler` into `storage/targets/<id>.mind`.
+   - extracts a deterministic theme from the character's opaque pixels
+     (`src/theme-service.js`: accent, light/dark accents and secondary color; grayscale art falls
+     back to the default teal/orange theme) and stores it in the experience record;
+   - generates a themed, seeded high-feature 1200×800 marker pattern and composites the character
+     into it (glow + dashed magic rings) as **one unified target artwork** in
+     `storage/markers/<id>.png` (`src/marker-service.js`);
+   - compiles that exact combined artwork with MindAR `OfflineCompiler` into
+     `storage/targets/<id>.mind`, so the secret marker is literally part of the illustration.
    Timeout is 240 seconds; failures are recorded as a readable message.
 5. **Polling** — `upload.js` polls `GET /api/experiences/:id` every 1.5 s. When `ready`, the page
    shows the printable card preview, a download link and an **Open AR on this device** link.
@@ -92,24 +98,29 @@ compatible with `canvas@3`.
    `GET /api/ar/:id` for the compiled target, prepared character, card URL and target aspect. The
    page loads `/media/targets/<id>.mind` and `/media/characters/<id>.png`. Camera access is only
    requested after tapping **Start camera**.
-7. **Card** — `GET /api/experiences/:id/card` returns an A6 300 DPI PNG designed like a trading
-   card (gold/teal frame, title bar with AR badge, art window, tracking marker panel and parchment
-   QR/text box). The art window shows the **real processed character** after background removal
-   (`storage/characters/<id>.png`; sample uses `dino.png`). Below it is the experience's tracking
-   marker at its exact compiled aspect ratio, and the bottom box contains a QR code pointing to
-   `<origin>/ar/<id>`, instructions and a `WEBAR CREATURE · TAP TO JUMP` footer. Cards are rendered
-   per requesting origin (honouring `X-Forwarded-Proto`/`X-Forwarded-Host` behind one trusted
-   proxy, or `PUBLIC_BASE_URL` if set) and cached in memory by `(id, origin)` up to 32 entries.
+7. **Card** — `GET /api/experiences/:id/card` returns an A6 300 DPI themed trading-card PNG:
+   frame and title bar colored from the character theme, AR badge, **one unified illustration
+   window** printing the compiled character + marker artwork at its exact aspect ratio, and a
+   parchment QR/text box (QR, caption, flavor text, instructions, footer). The bottom QR points to
+   `<origin>/ar/<id>`. Cards are rendered per requesting origin (honouring `X-Forwarded-Proto`/
+   `X-Forwarded-Host` behind one trusted proxy, or `PUBLIC_BASE_URL` if set) and cached in memory by
+   `(id, origin)` up to 32 entries.
 
 ### Decisions and MVP assumptions
 
 - **Printable card is PNG (300 DPI A6), not PDF.** It prints correctly at 100% scale.
-- **The tracking target is a unique generated marker per experience**, not the user's drawing
-  itself. This keeps tracking reliable regardless of drawing quality and lets any drawing become
-  the animated character.
-- **Trading-card layout includes the processed drawing.** The character art window shows the
-  post-background-removal PNG (not the raw drawing), framed as a collectible card; the marker and
-  QR remain fully visible for scanning. Card is PNG (300 DPI A6), not PDF.
+- **The tracking target is the unified character + marker artwork**, generated uniquely per
+  experience from a seeded marker pattern. The processed character is blended into the same image
+  that MindAR compiles, so the printed illustration and the tracking target are identical pixels;
+  the character area's low feature density is balanced by dense themed patterns around it.
+- **Theme colors come from the character.** The marker pattern, card frame and title bar use
+  accent/light/dark/secondary colors extracted from the processed drawing; QR and parchment text
+  keep fixed high-contrast colors for scan/read reliability.
+- **Trading-card layout** prints the unified artwork as the large central illustration window;
+  the marker is no longer a separate block. The printed card is PNG (300 DPI A6), not PDF.
+- **Legacy experiences created before this design** keep their old marker image and render with
+  the default card theme if no theme was stored; they are not rebuilt automatically. New uploads
+  (and the regenerated Phase 1 sample) use the unified artwork and extracted theme.
 - **Background removal is heuristic-first for the prototype evaluation round.** Opaque drawings
   go through the deterministic paper-colour script by default (no 44 MB model download, no CDN
   dependency, predictable timing). A transparent PNG is auto-detected from alpha pixels and used
@@ -191,7 +202,7 @@ server uses `process.env.PORT` when provided.
 
 The app trusts one TLS-terminating proxy hop, so `X-Forwarded-Proto` is respected. Visit
 `https://YOUR-DOMAIN/upload` on the phone, then print the card from the result panel at **100% scale
-on A6 paper** (or A4 without cropping the marker).
+on A6 paper** (or A4 without cropping the illustration).
 
 ### How the card QR gets its URL
 
@@ -199,12 +210,12 @@ Cards — both the Phase 1 sample and per-experience trading cards — are rende
 the requesting origin (scheme + host, honouring `X-Forwarded-Proto` / `X-Forwarded-Host`) unless
 `PUBLIC_BASE_URL` is set. A card downloaded from whichever URL you are actually using always has a
 matching QR; rendered variants are cached in memory (up to 32). `npm run make-card -- --url
-<launch-url> [--character <character.png>]` still produces a static sample card and defaults to
-`PUBLIC_BASE_URL`, or `http://localhost:$PORT` when neither is available.
+<launch-url>` still produces a static sample card and defaults to `PUBLIC_BASE_URL`, or
+`http://localhost:$PORT` when neither is available.
 
 Scan the QR code to open the AR page, tap **Start camera**, allow camera access, and point at the
-marker. If you regenerate the sample marker (`assets/target/marker.png`), re-run
-`npm run compile-target` so the compiled target matches the printed sample card.
+illustration. Regenerate the sample in order: `npm run make-marker` (unified artwork) →
+`npm run compile-target` (`.mind` must match the artwork pixels) → `npm run make-card`.
 
 ### Device test checklist
 
@@ -214,8 +225,10 @@ marker. If you regenerate the sample marker (`assets/target/marker.png`), re-run
 - [ ] The AR page shows instructions and does not request the camera until **Start camera** is
       tapped.
 - [ ] Denying camera permission shows a readable error and **Try again** works after re-allowing.
-- [ ] The character appears anchored on the printed card with an idle bounce.
-- [ ] Tapping the character triggers a jump, then idle resumes.
+- [ ] Put the card flat on a table, hold the phone at an angle: the character stands upright on
+      the card and turns to face the phone as you move around it.
+- [ ] The character stays anchored on top of the card with an idle bounce.
+- [ ] Tapping the character triggers an upward jump, then idle resumes.
 - [ ] Moving the camera away shows the "Card lost" hint and hides the character; returning
       restores it.
 - [ ] Uploading a plain blank page or failed drawing shows a readable preparation error.
@@ -259,12 +272,19 @@ and kept; opaque drawings use the heuristic script by default (or ML with
 - **Character:** transparent PNG on a `PlaneGeometry`, sized from the image aspect ratio and
   placed on the lower part of the marker. Material is unlit `MeshBasicMaterial` with alpha test
   and no depth write.
+- **Placement (`public/js/ar-placement.js` + `ar.js`):** the character is rigidly rigged to a
+  pivot at its feet on the card surface and stands 90° out of the card plane along the marker
+  normal; each frame its yaw rotates around the vertical marker normal so its front faces the
+  phone. This is a **tabletop mode**: lay the printed card flat on a table/floor and hold the
+  phone at ~30–60° (straight overhead makes the flat plane look edge-on; holding the card upright
+  in the hand points the character sideways).
 - **Animation** (`public/js/animation.js`): a pure state machine with no three.js or DOM
   dependencies — idle bob (cosine), jump (crouch → arc → land, stretch/squash) and a clamp on
   frame gaps so returning from a background tab does not skip the jump. `ar.js` maps its poses
-  onto the mesh.
-- **Tap:** pointer down/up within 12px and 400ms, raycast against the character plane only while
-  tracking. Pointer drags do not trigger jumps.
+  onto the mesh inside the standing rig: jump/bob move along local up (out of the card) and
+  squash/stretch scales within the character plane.
+- **Tap:** pointer down/up within 12px and 400ms, raycast against the character mesh only while
+  tracking. Pointer drags do not trigger jumps. The raycast follows the rig's current transform.
 
 Three.js is pinned to `0.152.2` because `mindar@1.2.5` uses `sRGBEncoding` /
 `renderer.outputEncoding`, which newer three releases removed.
@@ -299,15 +319,16 @@ src/image-service.js        Paper-background removal heuristic (sharp)
 src/character-crop.js       RGBA alpha-bound crop/padding + mask quality checks
 src/ml-background-removal.js ISNet ONNX background removal via transformers.js
 src/background-removal.js   Auto mode: ML first, heuristic fallback
-src/marker-service.js       Deterministic high-feature marker SVG/PNG generator
+src/theme-service.js        Theme extraction from character colors + color mixing
+src/marker-service.js       Themed marker pattern, character/target artwork composition
 src/experience-store.js     Atomic JSON store, opaque IDs, per-experience paths
 src/experience-service.js   Upload validation/normalization and public status payloads
-src/experience-builder.js   Character + marker + MindAR target build pipeline
+src/experience-builder.js   Character + theme + unified artwork + MindAR target build pipeline
 src/experience-queue.js     Serial child-process build queue and startup recovery
-src/card-service.js         Trading-card layout (character art, marker, QR) + PNG composition
+src/card-service.js         Themed trading-card layout (unified illustration, QR/text box) + PNG
 src/qr-service.js           QR PNG generation (qrcode)
-public/                     Landing, upload and AR pages, CSS, ar.js, upload.js, bg-worker.js,
-                            animation.js
+public/                     Landing, upload and AR pages, CSS, ar.js, ar-placement.js, upload.js,
+                            bg-worker.js, animation.js
 assets/                     Sample marker source image, sample drawing
 storage/                    Runtime uploads/targets/characters/markers/cards/experiences (gitignored
                             except Phase 1 sample files)
@@ -321,19 +342,22 @@ test/                       node:test suites
 - **Phase 1 human test:** passed on a real iPhone (2026-12-19) after deployment — QR scan, camera
   permission, marker tracking, idle bounce and tap-to-jump were confirmed. The tap fix
   (MindAR CSS3D overlay no longer swallows pointer events) is live on production.
-- `npm test` — 42 tests pass: animation state machine, paper removal on synthetic images,
-  trading-card layout (character art window, marker aspect, QR box) and character-inclusion pixel
-  check, 300 DPI output, compiled target format/aspect, marker determinism (default marker
-  byte-identical to the committed sample), upload validation (auto transparency detection,
+- `npm test` — 49 tests pass: animation state machine, AR standing placement/billboard yaw
+  helpers, theme extraction (accent/secondary, transparency, grayscale fallback, color mixing), themed
+  marker/artwork determinism (default sample artwork byte-identical to the committed file),
+  character-in-artwork pixel check, trading-card layout and unified artwork pixel check, 300 DPI
+  output, compiled target format/aspect, upload validation (auto transparency detection,
   forced paper/transparent modes), experience store/paths, build pipeline (fake compiler), ML
   selection/fallback and crop rules (fake segmenter, no model download in tests), HTTP API
   states, per-origin card rendering, rate limiting and asset serving.
 - `npm audit --omit=dev` — re-checked after adding `@huggingface/transformers@4.3.2` (with
   `onnxruntime-node`).
-- **Local card check:** the new trading-card PNG was rendered for the sample drawing (character
-  art of the processed dino, marker panel, QR/text box) and its QR decoded to the expected launch
-  URL. Layout tests verify the QR sits below the marker and that the art window contains the
-  supplied character pixels.
+- **Local card check:** the unified dino + themed-marker artwork was rendered, compiled, and
+  displayed on the themed trading card; its QR decoded to the expected launch URL. Layout tests
+  verify the QR sits below the artwork and that the printed illustration pixels match the target.
+- **Standing AR check:** using a tilted (vertically compressed) card image as Chromium's fake
+  camera, the character tracked, stood upright out of the card with feet anchored, faced the
+  camera without mirroring, and a synthetic tap triggered the jump with no console errors.
 - **Optional ML path check (with `BACKGROUND_REMOVAL=auto`):** `npm run fetch-bg-model` cached
   `xrds/isnet-general-onnx-int8` (q8) in `storage/models/`; removing the background from
   `assets/drawings/sample-dino.png` via the ML path took ~5.5 s warm; the browser worker path and

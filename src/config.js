@@ -56,9 +56,9 @@ export const PAPER_REMOVAL_DEFAULTS = Object.freeze({
 });
 
 // --- Printable trading-card layout --------------------------------------------
-// A6 portrait trading-card frame: title bar, character art window, tracking
-// marker at the exact compiled aspect ratio, and a QR/text box. The QR and
-// caption sit outside the marker region so they never have to be compiled.
+// A6 portrait trading-card frame: title bar, one unified illustration window
+// (the compiled character + marker target artwork at its exact aspect ratio),
+// and a parchment QR/text box below. The QR sits outside the target region.
 export const CARD_DPI = 300;
 export const CARD_LAYOUT_MM = Object.freeze({
   width: 105, // A6 portrait
@@ -66,12 +66,11 @@ export const CARD_LAYOUT_MM = Object.freeze({
   margin: 4, // outer card frame inset from the print edge
   contentInset: 8, // inner content edge
   cornerRadius: 4,
-  titleHeight: 9,
-  artHeight: 35,
-  targetWidth: 84,
+  titleHeight: 11,
+  targetWidth: 89,
   gap: 2,
-  qrSize: 25,
-  bottomHeight: 28,
+  qrSize: 30,
+  bottomMinHeight: 36,
 });
 // Per-origin cards are cached in memory; bound the cache so many generated
 // experiences cannot grow it without limit.

@@ -1,7 +1,8 @@
 // Builds the generated assets for an uploaded drawing experience:
-// transparent character PNG, unique high-feature marker image, and the compiled
-// MindAR target. Runs in a child process (see experience-queue.js) because
-// MindAR's pure-JS feature extraction takes tens of seconds.
+// transparent character PNG, theme derived from the character, unified
+// artwork (character + secret tracking marker), and the compiled MindAR target.
+// Runs in a child process (see experience-queue.js) because MindAR's pure-JS
+// feature extraction takes tens of seconds.
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
@@ -10,7 +11,8 @@ import { OfflineCompiler } from 'mind-ar/src/image-target/offline-compiler.js';
 import { EXPERIENCE_STATUS, SOURCE_KINDS } from './config.js';
 import { experiencePaths, getExperience, updateExperience } from './experience-store.js';
 import { removeBackgroundForExperience } from './background-removal.js';
-import { createMarkerPng, markerLabelFromId, markerSeedFromId } from './marker-service.js';
+import { createTargetArtworkPng, markerLabelFromId, markerSeedFromId } from './marker-service.js';
+import { extractThemeFromCharacter } from './theme-service.js';
 
 const GENERIC_PREPARE_ERROR = 'We could not prepare this drawing. Please try uploading it again.';
 const NO_FOREGROUND_ERROR = 'No drawing was detected on the paper. Try a darker drawing or a more even photo.';
@@ -60,10 +62,15 @@ export async function buildExperience(id, {
     }
     await mkdir(path.dirname(paths.character), { recursive: true });
     await writeFile(paths.character, characterBuffer);
+    const theme = await extractThemeFromCharacter(characterBuffer);
 
-    const markerPng = await createMarkerPng({
+    // The marker file is now the unified target artwork: character blended
+    // into the themed tracking pattern, compiled and printed as one image.
+    const markerPng = await createTargetArtworkPng({
       seed: markerSeedFromId(id),
       label: markerLabelFromId(id),
+      theme,
+      characterImage: characterBuffer,
     });
     await mkdir(path.dirname(paths.marker), { recursive: true });
     await writeFile(paths.marker, markerPng);
@@ -77,6 +84,7 @@ export async function buildExperience(id, {
       status: EXPERIENCE_STATUS.ready,
       error: null,
       targetAspect: metadata.width / metadata.height,
+      theme,
     });
   } catch (error) {
     try {

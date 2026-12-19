@@ -72,6 +72,10 @@ test('buildExperience prepares character, unique marker and target, then marks r
 
   assert.ok((await readFile(paths.target)).equals(fakeTarget));
   assert.equal((await getExperience(record.id)).status, 'ready');
+  assert.match(ready.theme.accent, /^#[0-9a-f]{6}$/);
+  assert.match(ready.theme.accentLight, /^#[0-9a-f]{6}$/);
+  assert.match(ready.theme.accentDark, /^#[0-9a-f]{6}$/);
+  assert.match(ready.theme.secondary, /^#[0-9a-f]{6}$/);
 });
 
 test('transparent uploads skip paper removal and keep their pixels', async () => {

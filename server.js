@@ -5,6 +5,7 @@ import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import sharp from 'sharp';
 import { renderCardPng } from './src/card-service.js';
+import { DEFAULT_THEME, extractThemeFromCharacter } from './src/theme-service.js';
 import {
   ASSETS_DIR,
   BACKGROUND_REMOVAL_MODE,
@@ -74,7 +75,11 @@ function loadMarkerAsset() {
     markerAssetPromise = (async () => {
       const image = await readFile(MARKER_SOURCE).catch(() => null);
       const metadata = image ? await sharp(image).metadata().catch(() => null) : null;
-      return { image, metadata };
+      const character = await readFile(MARKER_CHARACTER).catch(() => null);
+      const theme = character
+        ? await extractThemeFromCharacter(character).catch(() => DEFAULT_THEME)
+        : DEFAULT_THEME;
+      return { image, metadata, theme };
     })();
   }
   return markerAssetPromise;
@@ -96,37 +101,36 @@ async function renderCardForOrigin(origin) {
   const key = `${MARKER_ID}|${origin}`;
   const cached = cardCache.get(key);
   if (cached) return cached;
-  const { image, metadata } = await loadMarkerAsset();
+  const { image, metadata, theme } = await loadMarkerAsset();
   if (!image || !metadata) {
-    throw new Error('Marker image is missing from assets/target');
+    throw new Error('Target artwork is missing from assets/target');
   }
   const card = await renderCardPng({
     targetImage: image,
     targetWidth: metadata.width,
     targetHeight: metadata.height,
     qrText: `${origin}/ar/${MARKER_ID}`,
-    characterImage: await readFile(MARKER_CHARACTER),
+    theme,
   });
   return cacheCard(key, card);
 }
 
-async function renderExperienceCard(id, origin) {
+async function renderExperienceCard(id, origin, theme) {
   const key = `${id}|${origin}`;
   const cached = cardCache.get(key);
   if (cached) return cached;
-  const { marker, character } = experiencePaths(id);
+  const { marker } = experiencePaths(id);
   const image = await readFile(marker);
-  const characterImage = await readFile(character);
   const metadata = await sharp(image).metadata();
   if (!metadata.width || !metadata.height) {
-    throw new Error('Experience marker image is unreadable');
+    throw new Error('Experience artwork image is unreadable');
   }
   const card = await renderCardPng({
     targetImage: image,
     targetWidth: metadata.width,
     targetHeight: metadata.height,
     qrText: `${origin}/ar/${id}`,
-    characterImage,
+    theme: theme ?? DEFAULT_THEME,
   });
   return cacheCard(key, card);
 }
@@ -287,7 +291,7 @@ export function createApp(options = {}) {
         error: 'Card image is missing. Please upload the drawing again.',
       });
     }
-    const card = await renderExperienceCard(id, resolvePublicBaseUrl(req));
+    const card = await renderExperienceCard(id, resolvePublicBaseUrl(req), record.theme);
     return sendCard(res, card, `draw-to-life-${id}.png`);
   });
 

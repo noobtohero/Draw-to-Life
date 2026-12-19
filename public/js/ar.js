@@ -1,12 +1,20 @@
 import * as THREE from 'three';
 import { MindARThree } from 'mindar-image-three';
 import { createCharacterAnimator } from './animation.js';
+import {
+  computeBillboardYaw,
+  computeStandingPlacement,
+  smoothYaw,
+} from './ar-placement.js';
 
 // --- Placement constants (anchor space: marker width = 1 unit) ---------------
 const CHARACTER_WIDTH_FRACTION = 0.72; // character width relative to marker width
 const CHARACTER_MAX_HEIGHT_FRACTION = 0.88; // never taller than this share of marker height
 const FEET_MARGIN_FRACTION = 0.03; // gap between marker bottom and character feet
-const CHARACTER_Z_OFFSET = 0.001; // lift the plane off the marker plane
+// Marker-space -Z points out of the printed card toward the camera, so this
+// lifts the standing base slightly off the card surface.
+const CHARACTER_Z_OFFSET = -0.001;
+const BILLBOARD_RESPONSE_RATE = 10; // yaw smoothing speed (higher = snappier)
 
 // --- Tap gesture constants ----------------------------------------------------
 const TAP_MAX_MOVE_PX = 12;
@@ -35,11 +43,14 @@ let config = null;
 let texture = null;
 let mindarThree = null;
 let character = null;
-let baseY = 0;
+let characterPivot = null;
+let placement = null;
 let characterHeight = 0;
 let animator = null;
 let state = 'loading';
 let tapStart = null;
+let billboardYaw = 0;
+let hasBillboardYaw = false;
 
 function setState(nextState, options = {}) {
   state = nextState;
@@ -180,8 +191,12 @@ function teardownExperience() {
   elements.container.replaceChildren();
   mindarThree = null;
   character = null;
+  characterPivot = null;
+  placement = null;
   animator = null;
   tapStart = null;
+  billboardYaw = 0;
+  hasBillboardYaw = false;
 }
 
 async function startCamera() {
@@ -204,16 +219,17 @@ async function startCamera() {
     mindarThree.cssRenderer.domElement.style.pointerEvents = 'none';
     const anchor = mindarThree.addAnchor(0);
     const markerHeight = 1 / config.targetAspect;
+    placement = computeStandingPlacement({
+      markerHeight,
+      textureWidth: texture.image.width,
+      textureHeight: texture.image.height,
+      widthFraction: CHARACTER_WIDTH_FRACTION,
+      maxHeightFraction: CHARACTER_MAX_HEIGHT_FRACTION,
+      feetMarginFraction: FEET_MARGIN_FRACTION,
+      zOffset: CHARACTER_Z_OFFSET,
+    });
 
-    let width = CHARACTER_WIDTH_FRACTION;
-    let height = width / texture.image.width * texture.image.height;
-    const maxHeight = CHARACTER_MAX_HEIGHT_FRACTION * markerHeight;
-    if (height > maxHeight) {
-      height = maxHeight;
-      width = height * (texture.image.width / texture.image.height);
-    }
-
-    const geometry = new THREE.PlaneGeometry(width, height);
+    const geometry = new THREE.PlaneGeometry(placement.width, placement.height);
     const material = new THREE.MeshBasicMaterial({
       map: texture,
       transparent: true,
@@ -222,16 +238,28 @@ async function startCamera() {
       side: THREE.DoubleSide,
     });
     character = new THREE.Mesh(geometry, material);
-    characterHeight = height;
-    baseY = -markerHeight / 2 + height / 2 + FEET_MARGIN_FRACTION * markerHeight;
-    character.position.set(0, baseY, CHARACTER_Z_OFFSET);
+    characterHeight = placement.height;
+    // Local Y is "up" inside the standing rig: feet at local y=0, head at height.
+    character.position.set(0, placement.meshLocalY, 0);
     character.visible = false;
-    anchor.group.add(character);
+
+    // Card lies flat on a table: marker normal is vertical. In MindAR anchor
+    // space -Z points out of the card (up), so tilting the character plane
+    // -90deg about X makes its local +Y (head) point up and its front normal
+    // face the camera's horizontal side. Yaw around Z keeps it facing camera.
+    characterPivot = new THREE.Group();
+    characterPivot.position.set(placement.pivot.x, placement.pivot.y, placement.pivot.z);
+    const standingRig = new THREE.Group();
+    standingRig.rotation.x = -Math.PI / 2;
+    standingRig.add(character);
+    characterPivot.add(standingRig);
+    anchor.group.add(characterPivot);
 
     animator = createCharacterAnimator();
 
     anchor.onTargetFound = () => {
       character.visible = true;
+      hasBillboardYaw = false;
       animator.reset();
       setState('tracking');
     };
@@ -243,15 +271,36 @@ async function startCamera() {
     await startWithCameraErrorPassthrough(mindarThree);
     setState('scanning');
 
+    const cameraWorld = new THREE.Vector3();
+    const cameraLocal = new THREE.Vector3();
     let lastFrameTime = null;
     renderer.setAnimationLoop((time) => {
-      const dt = lastFrameTime === null ? 0 : (time - lastFrameTime) / 1000;
+      const dt = lastFrameTime === null ? 0 : Math.max(0, (time - lastFrameTime) / 1000);
       lastFrameTime = time;
       if (character.visible) {
         animator.update(dt);
         const pose = animator.getPose();
-        character.position.y = baseY + pose.offsetY * characterHeight;
+        // Jump/bob move along local Y (world up when the card lies flat);
+        // squash/stretch scale within the character plane.
+        character.position.y = placement.meshLocalY + pose.offsetY * characterHeight;
         character.scale.set(pose.scaleX, pose.scaleY, 1);
+
+        anchor.group.updateWorldMatrix(true, false);
+        camera.getWorldPosition(cameraWorld);
+        cameraLocal.copy(cameraWorld);
+        anchor.group.worldToLocal(cameraLocal);
+        const targetYaw = computeBillboardYaw({
+          camera: cameraLocal,
+          pivot: placement.pivot,
+          fallbackYaw: billboardYaw,
+        });
+        if (!hasBillboardYaw) {
+          billboardYaw = targetYaw;
+          hasBillboardYaw = true;
+        } else {
+          billboardYaw = smoothYaw(billboardYaw, targetYaw, dt, BILLBOARD_RESPONSE_RATE);
+        }
+        characterPivot.rotation.z = billboardYaw;
       }
       renderer.render(scene, camera);
     });
