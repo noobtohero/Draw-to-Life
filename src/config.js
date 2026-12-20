@@ -77,6 +77,12 @@ export const CARD_LAYOUT_MM = Object.freeze({
 // experiences cannot grow it without limit.
 export const CARD_CACHE_LIMIT = 32;
 
+// Shared card scanner: one QR URL and one combined MindAR target containing
+// the sample card plus every ready experience's compiled target. The merged
+// target is served from memory at a versioned URL.
+export const SCAN_PAGE_PATH = '/scan';
+export const CATALOG_TARGET_URL = '/api/ar/catalog.mind';
+
 // --- Phase 2: uploads and per-experience preparation ---------------------------
 export const MAX_UPLOAD_BYTES = 12 * 1024 * 1024; // multipart request limit
 // Guard against decompression bombs before sharp decodes user pixels.

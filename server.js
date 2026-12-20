@@ -28,6 +28,7 @@ import {
   PUBLIC_BASE_URL,
   PUBLIC_DIR,
   ROOT_DIR,
+  SCAN_PAGE_PATH,
   TARGETS_DIR,
   UPLOAD_RATE_LIMIT,
 } from './src/config.js';
@@ -56,6 +57,7 @@ import {
   failInterruptedAnimations,
 } from './src/animation-queue.js';
 import { toPublicAnimation } from './src/animation-service.js';
+import { getArCatalog, getArCatalogTarget } from './src/catalog-service.js';
 
 const NODE_MODULES = path.join(ROOT_DIR, 'node_modules');
 const CARD_DOWNLOAD_NAME = `${MARKER_ID}-card.png`;
@@ -99,7 +101,8 @@ function loadMarkerAsset() {
 
 function resolvePublicBaseUrl(req) {
   if (PUBLIC_BASE_URL) return PUBLIC_BASE_URL;
-  const host = req.get('host');
+  const forwardedHost = req.get('x-forwarded-host');
+  const host = forwardedHost ? forwardedHost.split(',')[0].trim() : req.get('host');
   return host ? `${req.protocol}://${host}` : `http://localhost:${PORT}`;
 }
 
@@ -121,7 +124,7 @@ async function renderCardForOrigin(origin) {
     targetImage: image,
     targetWidth: metadata.width,
     targetHeight: metadata.height,
-    qrText: `${origin}/ar/${MARKER_ID}`,
+    qrText: `${origin}${SCAN_PAGE_PATH}`,
     theme,
   });
   return cacheCard(key, card);
@@ -141,7 +144,7 @@ async function renderExperienceCard(id, origin, theme) {
     targetImage: image,
     targetWidth: metadata.width,
     targetHeight: metadata.height,
-    qrText: `${origin}/ar/${id}`,
+    qrText: `${origin}${SCAN_PAGE_PATH}`,
     theme: theme ?? DEFAULT_THEME,
   });
   return cacheCard(key, card);
@@ -367,6 +370,30 @@ export function createApp(options = {}) {
   });
 
   // --- AR configuration -------------------------------------------------------
+  // Shared scanner catalog must be matched before the per-experience id route.
+  app.get('/api/ar/catalog', async (req, res) => {
+    try {
+      const catalog = await getArCatalog();
+      return res.json(catalog);
+    } catch (error) {
+      console.error('Could not build AR catalog', error);
+      return res.status(503).json({ error: 'No AR cards are ready to scan yet.' });
+    }
+  });
+
+  app.get('/api/ar/catalog.mind', async (req, res) => {
+    try {
+      const buffer = await getArCatalogTarget(req.query.v);
+      if (!buffer) return res.status(404).json({ error: 'Scanner catalog version expired. Reload the scanner page.' });
+      res.setHeader('Content-Type', 'application/octet-stream');
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      return res.send(buffer);
+    } catch (error) {
+      console.error('Could not serve AR catalog target', error);
+      return res.status(503).json({ error: 'No AR cards are ready to scan yet.' });
+    }
+  });
+
   app.get('/api/ar/:id', async (req, res) => {
     const { id } = req.params;
     if (id === MARKER_ID) {
@@ -448,6 +475,12 @@ export function createApp(options = {}) {
   app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
 
   // --- Pages ------------------------------------------------------------------
+  // Shared card scanner page: QR codes on all cards point here, then MindAR
+  // recognizes which card is in view from the combined catalog target.
+  app.get([SCAN_PAGE_PATH, '/ar'], (req, res) => {
+    res.sendFile(path.join(PUBLIC_DIR, 'scan.html'));
+  });
+
   app.get('/ar/:id', async (req, res) => {
     const { id } = req.params;
     const exists = id === MARKER_ID

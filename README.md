@@ -40,7 +40,7 @@ as-is. To regenerate them:
 | `npm run make-card -- --url <launch-url>` | Builds the themed A6 300 DPI trading-card PNG → `storage/cards/marker-card.png` |
 | `npm run fetch-bg-model` | Optional: downloads/caches the server ML background-removal model into `storage/models/` (gitignored) |
 | `npm run dev:https` | Serves the app over HTTPS on the LAN with a self-signed certificate (phone testing) |
-| `npm test` | Runs the Node test suite (65 tests) |
+| `npm test` | Runs the Node test suite (68 tests) |
 
 ### Optional AI idle animation (OpenRouter)
 
@@ -121,17 +121,23 @@ compatible with `canvas@3`.
    Timeout is 240 seconds; failures are recorded as a readable message.
 5. **Polling** — `upload.js` polls `GET /api/experiences/:id` every 1.5 s. When `ready`, the page
    shows the printable card preview, a download link and an **Open AR on this device** link.
-6. **AR** — `GET /ar/:id` serves the AR page for any existing experience. It reads
-   `GET /api/ar/:id` for the compiled target, prepared character, card URL and target aspect. The
-   page loads `/media/targets/<id>.mind` and `/media/characters/<id>.png`. Camera access is only
-   requested after tapping **Start camera**.
+6. **AR** — `GET /scan` (and `/ar`) serves the shared card scanner. It reads
+   `GET /api/ar/catalog`, which merges the sample card plus every ready experience's compiled
+   `.mind` target (`dataList` entries concatenated in the same order) into one in-memory bundle
+   served at `GET /api/ar/catalog.mind?v=<version>`. Each catalog entry carries its `targetIndex`,
+   character URL, card URL, target aspect and optional animation manifest. The scanner page adds
+   one MindAR anchor per target and lazy-loads the character/animation for whichever card is
+   recognized, so showing another card switches characters without reloading. Direct
+   `GET /ar/:id` still serves a single-experience AR page backed by `GET /api/ar/:id` for old
+   printed cards and "Open AR on this device". Camera access is only requested after tapping
+   **Start camera**.
 7. **Card** — `GET /api/experiences/:id/card` returns an A6 300 DPI themed trading-card PNG:
    frame and title bar colored from the character theme, AR badge, **one unified illustration
    window** printing the compiled character + marker artwork at its exact aspect ratio, and a
    parchment QR/text box (QR, caption, flavor text, instructions, footer). The bottom QR points to
-   `<origin>/ar/<id>`. Cards are rendered per requesting origin (honouring `X-Forwarded-Proto`/
-   `X-Forwarded-Host` behind one trusted proxy, or `PUBLIC_BASE_URL` if set) and cached in memory by
-   `(id, origin)` up to 32 entries.
+   the same `<origin>/scan` URL on every card. Cards are rendered per requesting origin (honouring
+   `X-Forwarded-Proto`/`X-Forwarded-Host` behind one trusted proxy, or `PUBLIC_BASE_URL` if set)
+   and cached in memory by `(id, origin)` up to 32 entries.
 8. **Optional AI animation** — when enabled (`OPENROUTER_API_KEY` set), `upload.js` shows a
    **Create AI animation** button in the result panel. `POST /api/experiences/:id/animate` queues
    a separate child process (`scripts/animate-experience.mjs`); status moves
@@ -266,20 +272,24 @@ on A6 paper** (or A4 without cropping the illustration).
 
 Cards — both the Phase 1 sample and per-experience trading cards — are rendered per request using
 the requesting origin (scheme + host, honouring `X-Forwarded-Proto` / `X-Forwarded-Host`) unless
-`PUBLIC_BASE_URL` is set. A card downloaded from whichever URL you are actually using always has a
-matching QR; rendered variants are cached in memory (up to 32). `npm run make-card -- --url
-<launch-url>` still produces a static sample card and defaults to `PUBLIC_BASE_URL`, or
-`http://localhost:$PORT` when neither is available.
+`PUBLIC_BASE_URL` is set. Every card QR encodes `<origin>/scan` (the shared scanner); the card's
+own artwork/marker is what identifies the experience when scanned. Rendered variants are cached
+in memory by `(id, origin)` up to 32. `npm run make-card -- --url <launch-url>` still produces a
+static sample card and defaults to `PUBLIC_BASE_URL`, or `http://localhost:$PORT` when neither is
+available.
 
-Scan the QR code to open the AR page, tap **Start camera**, allow camera access, and point at the
-illustration. Regenerate the sample in order: `npm run make-marker` (unified artwork) →
+Scan the QR code to open the shared scanner, tap **Start camera**, allow camera access, and point
+at any card illustration — the catalog target recognizes which card is in view. The combined
+catalog bundle contains one compiled target per card (~0.77 MB each before compression), so it is
+intended for a modest card set; direct `/ar/<id>` links remain available for old cards. Regenerate
+the sample in order: `npm run make-marker` (unified artwork) →
 `npm run compile-target` (`.mind` must match the artwork pixels) → `npm run make-card`.
 
 ### Device test checklist
 
 - [ ] Upload page works on the phone: choose/take a photo, see preview, submit, see progress.
 - [ ] Preparation reaches **ready** and shows the printable card preview and AR link.
-- [ ] Download/print the card at 100% scale; QR code opens `/ar/<id>` over HTTPS.
+- [ ] Download/print the card at 100% scale; QR code opens `/scan` over HTTPS (same URL for every card).
 - [ ] The AR page shows instructions and does not request the camera until **Start camera** is
       tapped. (iOS may then also prompt for motion/orientation access.)
 - [ ] Denying camera permission shows a readable error and **Try again** works after re-allowing.
@@ -362,7 +372,11 @@ Three.js is pinned to `0.152.2` because `mindar@1.2.5` uses `sRGBEncoding` /
 | `POST` | `/api/experiences` | Upload a drawing (`multipart/form-data`, field `drawing`, optional `sourceKind`); returns `202` with `{ id, status, createdAt, updatedAt, statusUrl }` |
 | `GET` | `/api/experiences/:id` | Status poll; when `ready` adds `arUrl`, `cardUrl`, `targetAspect`; when `failed` adds `error` |
 | `GET` | `/api/experiences/:id/card` | Printable A6 300 DPI PNG card for the requesting origin (409 until ready/failed info, 404 unknown) |
-| `GET` | `/ar/:id` | AR page for `marker` or any existing experience (404 unknown) |
+| `GET` | `/scan` | Shared card scanner page (all cards use this one QR URL) |
+| `GET` | `/ar` | Alias for `/scan` |
+| `GET` | `/ar/:id` | Legacy/direct single-experience AR page for `marker` or any existing experience (404 unknown) |
+| `GET` | `/api/ar/catalog` | Shared scanner catalog: `targetSrc`, versioned entries with `targetIndex`, character/card URLs, aspect and optional animation |
+| `GET` | `/api/ar/catalog.mind` | Combined MindAR target for the scanner (in-memory, versioned by `?v=` query) |
 | `GET` | `/api/ar/:id` | Safe AR config: `targetSrc`, `characterSrc`, `cardUrl`, `targetAspect` (404 unknown, 409 not ready, 422 failed) |
 | `GET` | `/api/cards/marker` | Phase 1 sample card PNG for the requesting origin |
 | `GET` | `/healthz` | Liveness check |
@@ -395,10 +409,11 @@ src/experience-store.js     Atomic JSON store, opaque IDs, per-experience paths
 src/experience-service.js   Upload validation/normalization and public status payloads
 src/experience-builder.js   Character + theme + unified artwork + MindAR target build pipeline
 src/experience-queue.js     Serial child-process build queue and startup recovery
+src/catalog-service.js      Shared scanner catalog: merges per-card .mind targets + public entries
 src/card-service.js         Themed trading-card layout (unified illustration, QR/text box) + PNG
 src/qr-service.js           QR PNG generation (qrcode)
-public/                     Landing, upload and AR pages, CSS, ar.js, ar-placement.js, upload.js,
-                            bg-worker.js, animation.js
+public/                     Landing, upload, scan and AR pages, CSS, ar.js, ar-placement.js,
+                            upload.js, bg-worker.js, animation.js
 assets/                     Sample marker source image, sample drawing
 storage/                    Runtime uploads/targets/characters/markers/cards/experiences (gitignored
                             except Phase 1 sample files)
@@ -429,7 +444,7 @@ test/                       node:test suites + animated GIF test fixture
 - **Phase 1 human test:** passed on a real iPhone (2026-12-19) after deployment — QR scan, camera
   permission, marker tracking, idle bounce and tap-to-jump were confirmed. The tap fix
   (MindAR CSS3D overlay no longer swallows pointer events) is live on production.
-- `npm test` — 65 tests pass: animation state machine, AR standing placement plus upright
+- `npm test` — 68 tests pass: animation state machine, AR standing placement plus upright
   world-up basis (`DeviceOrientation` gravity/screen rotation and camera screen-up fallback),
   theme extraction (accent/secondary, transparency, grayscale fallback, color mixing), themed
   marker/artwork determinism (default sample artwork byte-identical to the committed file),
@@ -440,7 +455,8 @@ test/                       node:test suites + animated GIF test fixture
   download in tests), HTTP API states, per-origin card rendering, rate limiting and asset serving,
   OpenRouter client request shapes/error mapping (mocked), GIF frame decoding/validation
   (duplicate/static and edge-cropped rejection), animation size selection, animation pipeline
-  statuses and animation API manifest/fallback/disabled cases.
+  statuses and animation API manifest/fallback/disabled cases, shared scanner catalog merge and
+  `/scan` catalog/page/QR behavior.
 - **Phase 3 polish/optimization:** text responses (HTML/CSS/JS/JSON) are gzip/deflate-compressed
   (`compression` middleware); `ar.html` modulepreloads the Three.js/MindAR/AR modules; AI
   animation frames are WebP (~smaller than PNG with alpha); vendor modules keep 30-day immutable
@@ -474,7 +490,13 @@ test/                       node:test suites + animated GIF test fixture
 - **Local real compile:** uploading `assets/drawings/sample-dino.png` via `POST /api/experiences`
   produced a real 1200×800 marker, character and `.mind` target in ~40–60 seconds; status
   progressed `uploaded → preparing → ready`, the card PNG was served and its QR decoded to the
-  expected `/ar/<id>` URL.
+  shared `/scan` launch URL.
+- **Shared scanner local check:** with a second compiled test card added to the catalog, the
+  merged two-target `.mind` bundle loaded in `/scan` under Chromium's fake camera; the sample card
+  was recognized first, and after losing it the second card was recognized and its own character
+  was requested for the matching target index. Direct `/ar/marker` still tracked and tap-to-jump
+  worked after the AR script refactor. The combined `.mind` is ~0.77 MB per included card before
+  compression.
 - **Local browser checks (Chromium):** the upload page flow (file pick, preview, submit, progress,
   result panel with card and links) worked with no console errors; with optional ML enabled on
   the server, on-device background removal via `/js/bg-worker.js` produced a transparent PNG

@@ -116,6 +116,16 @@ test('upload returns 202, exposes status, then ready config and per-origin card'
     assert.equal(asset.status, 200, `${assetPath} should be served`);
   }
 
+  const catalog = await fetch(`${baseUrl}/api/ar/catalog`).then((r) => r.json());
+  const catalogEntry = catalog.entries.find((entry) => entry.id === body.id);
+  assert.ok(catalogEntry, 'ready experience should appear in the shared scanner catalog');
+  assert.equal(catalogEntry.characterSrc, `/media/characters/${body.id}.png`);
+  assert.equal(catalogEntry.cardUrl, `/api/experiences/${body.id}/card`);
+  assert.equal(catalogEntry.targetAspect, 1.5);
+  assert.notEqual(catalogEntry.targetIndex, catalog.entries.find((entry) => entry.id === 'marker').targetIndex);
+  const catalogTarget = await fetch(`${baseUrl}${catalog.targetSrc}`);
+  assert.equal(catalogTarget.status, 200);
+
   const cardLocal = await fetch(`${baseUrl}/api/experiences/${body.id}/card`);
   assert.equal(cardLocal.status, 200);
   assert.match(cardLocal.headers.get('content-type') ?? '', /image\/png/);
