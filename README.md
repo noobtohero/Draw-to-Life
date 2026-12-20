@@ -40,13 +40,14 @@ as-is. To regenerate them:
 | `npm run make-card -- --url <launch-url>` | Builds the themed A6 300 DPI trading-card PNG → `storage/cards/marker-card.png` |
 | `npm run fetch-bg-model` | Optional: downloads/caches the server ML background-removal model into `storage/models/` (gitignored) |
 | `npm run dev:https` | Serves the app over HTTPS on the LAN with a self-signed certificate (phone testing) |
-| `npm test` | Runs the Node test suite (63 tests) |
+| `npm test` | Runs the Node test suite (65 tests) |
 
 ### Optional AI idle animation (OpenRouter)
 
 The upload result panel shows a **Create AI animation** button only when `OPENROUTER_API_KEY` is
 configured. Clicking it explicitly sends the processed character PNG to OpenRouter for a vision
-LLM motion plan and an animated transparent GIF (6 frames, 180 ms/frame by default); the server
+LLM motion plan and an animated transparent GIF (8 frames filling GPT Image's 4×2 sheet,
+768 px long-edge frames, 180 ms/frame by default); the server
 decodes it into 512px-class transparent WebP frames for AR. If the key is missing or anything fails, the button
 is hidden / the static character with built-in bounce and tap-jump keeps working.
 
@@ -56,11 +57,12 @@ is hidden / the static character with built-in bounce and tap-jump keeps working
 | `OPENROUTER_VISION_MODEL` | `google/gemini-2.5-flash-lite` | Vision LLM that writes the motion prompt |
 | `OPENROUTER_IMAGE_MODEL` | `openai/gpt-image-2.6-flare` | Image model returning transparent animated GIF (supports `input_references`, `output_format: gif`, `background: transparent`) |
 | `OPENROUTER_IMAGE_QUALITY` | `low` | Cost/quality tradeoff for image generation |
+| `OPENROUTER_IMAGE_COMPLEXITY` | `high` | Provider planning effort (`low`/`medium`/`high`); higher keeps multi-frame motion consistent |
 | `OPENROUTER_DATA_COLLECTION` | `deny` | OpenRouter provider routing (`deny` avoids providers that train on data) |
 | `OPENROUTER_ZDR` | unset | Set `1` to require zero-data-retention endpoints (may fail if none available) |
 | `OPENROUTER_API_URL` | `https://openrouter.ai/api/v1` | Override for testing/proxying |
 
-Observed local cost was about **$0.06 per 6-frame animation** (image generation is billed by
+Observed local cost was about **$0.04 per 8-frame animation** at 768×576 frames (image generation is billed by
 OpenRouter/upstream provider; check current pricing). Frame files live in
 `storage/animations/<id>/` (gitignored). The prototype sends only the processed character (not
 the original paper photo) and never sends images automatically.
@@ -139,12 +141,14 @@ compatible with `canvas@3`.
    - calls an OpenRouter vision LLM via `/chat/completions` with the processed character PNG and
      validates its JSON `{ summary, imagePrompt }` motion plan;
    - calls OpenRouter `/api/v1/images` with the same character as `input_references`, requesting
-     an animated GIF (`output_format: gif`, `background: transparent`, 6 frames, 180 ms/frame,
-     quality from env) with `provider.data_collection: deny`;
+     an animated GIF (`output_format: gif`, `background: transparent`, 8 frames, 180 ms/frame,
+     explicit per-frame `size` such as `768x576`, provider-passthrough
+     `provider.options.openai.complexity: high`, quality from env) with `provider.data_collection: deny`;
    - decodes the GIF with `sharp` into normalized transparent WebP frames (≤512px, quality 82 /
-     alpha 92), verifies every frame has alpha/foreground, and atomically writes
-     `storage/animations/<id>/frame-N.webp` + `manifest.json` (versioned manifest); failures are
-     stored as a safe `animationError` and the main experience stays `ready`.
+     alpha 92), verifies every frame has alpha/foreground, rejects frames whose character touches
+     an edge or outputs whose frames are near-duplicates with no visible motion, and atomically
+     writes `storage/animations/<id>/frame-N.webp` + `manifest.json` (versioned manifest);
+     failures are stored as a safe `animationError` and the main experience stays `ready`.
    `GET /api/ar/:id` adds an `animation` manifest (`fps`, `frameDurationMs`, `width`, `height`,
    versioned frame URLs) when ready. The AR page preloads those textures and loops them on the
    standing character; tap-to-jump and the built-in bounce remain the same physics/fallback. If
@@ -183,7 +187,7 @@ compatible with `canvas@3`.
   `OPENROUTER_API_KEY` is set; the button only appears in the result panel when enabled, and the
   upload/AR flow always works without it. Only the processed character PNG is sent to OpenRouter
   and its upstream provider(s); original drawings/photos stay private on this server. Requests
-  route with `data_collection: deny` by default; costs are billed per generation (~$0.06 for 6
+  route with `data_collection: deny` by default; costs are billed per generation (~$0.04 for 8
   frames at `quality: low` in local testing), so there is no automatic generation on upload.
   Generated frames are AI art and may vary/imperfectly loop; failures fall back to the built-in
   animation and never fail the experience. Interrupted jobs are marked failed on restart rather
@@ -425,7 +429,7 @@ test/                       node:test suites + animated GIF test fixture
 - **Phase 1 human test:** passed on a real iPhone (2026-12-19) after deployment — QR scan, camera
   permission, marker tracking, idle bounce and tap-to-jump were confirmed. The tap fix
   (MindAR CSS3D overlay no longer swallows pointer events) is live on production.
-- `npm test` — 63 tests pass: animation state machine, AR standing placement plus upright
+- `npm test` — 65 tests pass: animation state machine, AR standing placement plus upright
   world-up basis (`DeviceOrientation` gravity/screen rotation and camera screen-up fallback),
   theme extraction (accent/secondary, transparency, grayscale fallback, color mixing), themed
   marker/artwork determinism (default sample artwork byte-identical to the committed file),
@@ -434,16 +438,20 @@ test/                       node:test suites + animated GIF test fixture
   validation (auto transparency detection, forced paper/transparent modes), experience store/paths,
   build pipeline (fake compiler), ML selection/fallback and crop rules (fake segmenter, no model
   download in tests), HTTP API states, per-origin card rendering, rate limiting and asset serving,
-  OpenRouter client request shapes/error mapping (mocked), GIF frame decoding/validation, animation
-  pipeline statuses and animation API manifest/fallback/disabled cases.
+  OpenRouter client request shapes/error mapping (mocked), GIF frame decoding/validation
+  (duplicate/static and edge-cropped rejection), animation size selection, animation pipeline
+  statuses and animation API manifest/fallback/disabled cases.
 - **Phase 3 polish/optimization:** text responses (HTML/CSS/JS/JSON) are gzip/deflate-compressed
   (`compression` middleware); `ar.html` modulepreloads the Three.js/MindAR/AR modules; AI
   animation frames are WebP (~smaller than PNG with alpha); vendor modules keep 30-day immutable
   caching; upload/character dimensions are capped (1600px source, 512px animation frames).
 - **AI animation local check (real OpenRouter):** with `.env` key configured, uploading the sample,
-  clicking **Create AI animation** in the browser result panel returned `ready` in ~27s with 6
-  transparent 512×384 frames (`cost ≈ $0.063`), showed the status/fallback UI correctly, and the
-  AR page loaded the versioned frames on the standing character in fake-camera tracking.
+  clicking **Create AI animation** in the browser result panel returned `ready` with transparent
+  frames, showed the status/fallback UI correctly, and the AR page loaded the versioned frames on
+  the standing character in fake-camera tracking. The earlier 6-frame request produced garbled /
+  duplicated frames from GPT Image's 4×2 GIF sheet; the pipeline now requests 8 frames filling the
+  sheet plus a smaller explicit frame size (768×576, ~$0.039/call), uses explicit high complexity,
+  and rejects static or edge-cropped GIFs before publishing frames.
 - **Production note for AI animation:** `.env` is gitignored; set `OPENROUTER_API_KEY` (and optional
   model overrides) in the Plesk Node environment to show the button on production. Without it,
   `/api/config` reports `aiAnimationEnabled: false` and the feature stays hidden (the rest works

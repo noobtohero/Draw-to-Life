@@ -18,6 +18,7 @@ import {
   ANIMATION_VISION_TIMEOUT_MS,
   OPENROUTER_API_KEY,
   OPENROUTER_DATA_COLLECTION,
+  OPENROUTER_IMAGE_COMPLEXITY,
   OPENROUTER_IMAGE_MODEL,
   OPENROUTER_IMAGE_QUALITY,
   OPENROUTER_VISION_MODEL,
@@ -52,6 +53,18 @@ const MIN_PROMPT_LENGTH = 20;
 const MAX_PROMPT_LENGTH = 1500;
 const MAX_SUMMARY_LENGTH = 240;
 const GIF_MAGIC = ['GIF87a', 'GIF89a'];
+// Requested long edge of each GIF frame. 768 px is a multiple of 16, stays
+// within GPT Image's 4x2 sheet budget for 8 frames, and still downsamples
+// cleanly to the 512 px-class AR frames.
+const GIF_FRAME_LONG_EDGE = 768;
+const GIF_FRAME_EDGE_STEP = 16;
+// Visible alpha threshold used to detect a character touching a frame edge.
+const FRAME_FOREGROUND_ALPHA = 16;
+// A pixel counts as changed when its RGBA channels move by more than this sum.
+const FRAME_MOTION_PIXEL_DELTA = 24;
+// Reject near-static outputs that would look like duplicate frames in AR.
+const MIN_MOTION_PIXEL_FRACTION = 0.002;
+const SAFE_MARGIN_PERCENT = 15;
 
 export function chooseAspectRatio(width, height) {
   if (!(width > 0) || !(height > 0)) return '1:1';
@@ -66,6 +79,20 @@ export function chooseAspectRatio(width, height) {
     }
   }
   return best;
+}
+
+// GIF output takes an explicit per-frame pixel size with both edges multiples
+// of 16, rather than an aspect-ratio name.
+export function chooseAnimationFrameSize(aspectRatio) {
+  const ratio = SUPPORTED_ASPECT_RATIOS[aspectRatio] ?? 1;
+  const longRatio = Math.max(ratio, 1 / ratio);
+  const shortEdge = Math.max(
+    GIF_FRAME_EDGE_STEP,
+    Math.round((GIF_FRAME_LONG_EDGE / longRatio) / GIF_FRAME_EDGE_STEP) * GIF_FRAME_EDGE_STEP,
+  );
+  return ratio >= 1
+    ? `${GIF_FRAME_LONG_EDGE}x${shortEdge}`
+    : `${shortEdge}x${GIF_FRAME_LONG_EDGE}`;
 }
 
 export function parseAnimationBrief(content) {
@@ -98,18 +125,45 @@ export function buildAnimationImagePrompt(imagePrompt, { frameCount, frameDurati
   const motion = String(imagePrompt ?? '').trim().replace(/\s+/g, ' ');
   if (!motion) throw new AnimationError('Animation prompt is empty.', 'invalid_prompt');
   return [
-    `Create a seamless looping idle animation as an animated GIF with exactly ${frameCount} frames`,
-    `and about ${frameDurationMs} ms per frame.`,
-    'Use the attached character image as the exact reference: keep the same drawing style, thick/thin line quality, colors, shapes, proportions, face and identity in every frame.',
-    `Motion brief: ${motion}`,
-    'The loop must start and end comfortably with no jump cut, subtle and friendly, suitable as a WebAR idle animation.',
-    'Keep the whole character centered and fully visible with a stable size and position in every frame; no cropping, no zooming, no camera movement.',
-    'Flat 2D cartoon illustration exactly like the reference. Transparent background with clean alpha edges, no white/checker background, no ground, no shadow, no text, no frame, no extra objects.',
+    `Create a looping idle animation GIF with exactly ${frameCount} frames at ${frameDurationMs} ms per frame.`,
+    `Animate the attached character image. Motion: ${motion}`,
+    'One clear, small, in-place loop: start in the resting pose, perform the motion, and return to the same resting pose. The first and last frames should match so the loop has no jump.',
+    'Locked camera: no cuts, no zoom, no pan. Keep the character the same size, proportions, line weight, colors, shapes and identity in every frame.',
+    `Keep the character centered with its feet/base at the same position and scale, and leave at least ${SAFE_MARGIN_PERCENT}% empty transparent margin on every side in every frame; nothing may touch or cross the frame edges.`,
+    'Flat 2D cartoon illustration exactly like the reference. Transparent background that stays empty in every frame: no white/checker background, no ground, no shadow, no text, no frame, no extra objects.',
   ].join(' ');
 }
 
 function animationFileName(index) {
   return `frame-${index}.webp`;
+}
+
+function borderHasForeground(data, width, height, alphaThreshold = FRAME_FOREGROUND_ALPHA) {
+  const pixelIsVisible = (x, y) => data[(y * width + x) * 4 + 3] > alphaThreshold;
+  for (let x = 0; x < width; x += 1) {
+    if (pixelIsVisible(x, 0) || pixelIsVisible(x, height - 1)) return true;
+  }
+  for (let y = 1; y < height - 1; y += 1) {
+    if (pixelIsVisible(0, y) || pixelIsVisible(width - 1, y)) return true;
+  }
+  return false;
+}
+
+function frameMotionFraction(previous, current) {
+  const { width, height } = previous.info;
+  const a = previous.data;
+  const b = current.data;
+  let changed = 0;
+  for (let i = 0; i < a.length; i += 4) {
+    // Hidden RGB values under fully transparent pixels are irrelevant.
+    if (a[i + 3] <= FRAME_FOREGROUND_ALPHA && b[i + 3] <= FRAME_FOREGROUND_ALPHA) continue;
+    const delta = Math.abs(a[i] - b[i])
+      + Math.abs(a[i + 1] - b[i + 1])
+      + Math.abs(a[i + 2] - b[i + 2])
+      + Math.abs(a[i + 3] - b[i + 3]);
+    if (delta > FRAME_MOTION_PIXEL_DELTA) changed += 1;
+  }
+  return changed / (width * height);
 }
 
 /**
@@ -147,44 +201,76 @@ export async function decodeAnimationGif(gifBuffer, {
   const frames = [];
   let width = 0;
   let height = 0;
+  let previousRaw = null;
+  let maxMotionFraction = 0;
   for (let page = 0; page < pages; page += 1) {
-    let extracted;
+    let raw;
     try {
-      extracted = await sharp(gifBuffer, { page, pages: 1 })
+      raw = await sharp(gifBuffer, { page, pages: 1 })
         .ensureAlpha()
         .resize({ width: maxDimension, height: maxDimension, fit: 'inside', withoutEnlargement: true })
-        .webp({ quality: 82, alphaQuality: 92, effort: 4 })
+        .raw()
         .toBuffer({ resolveWithObject: true });
     } catch {
       throw new AnimationError('Could not read an animation frame.', 'invalid_gif');
     }
-    let png = extracted.data;
     if (page === 0) {
-      width = extracted.info.width;
-      height = extracted.info.height;
+      width = raw.info.width;
+      height = raw.info.height;
       if (!(width >= 16) || !(height >= 16)) {
         throw new AnimationError('AI animation frames are too small.', 'invalid_gif');
       }
-    } else if (extracted.info.width !== width || extracted.info.height !== height) {
-      png = await sharp(png)
-        .resize({ width, height, fit: 'fill', background: { r: 0, g: 0, b: 0, alpha: 0 } })
+    } else if (raw.info.width !== width || raw.info.height !== height) {
+      try {
+        raw = await sharp(raw.data, {
+          raw: { width: raw.info.width, height: raw.info.height, channels: raw.info.channels },
+        })
+          .resize({ width, height, fit: 'fill', background: { r: 0, g: 0, b: 0, alpha: 0 } })
+          .ensureAlpha()
+          .raw()
+          .toBuffer({ resolveWithObject: true });
+      } catch {
+        throw new AnimationError('Could not read an animation frame.', 'invalid_gif');
+      }
+    }
+
+    let minAlpha = 255;
+    let maxAlpha = 0;
+    for (let i = 3; i < raw.data.length; i += 4) {
+      const alpha = raw.data[i];
+      if (alpha < minAlpha) minAlpha = alpha;
+      if (alpha > maxAlpha) maxAlpha = alpha;
+    }
+    if (minAlpha === 255) {
+      throw new AnimationError('AI animation frames have an opaque background.', 'opaque');
+    }
+    if (maxAlpha < 128) {
+      throw new AnimationError('AI animation frames are empty.', 'empty');
+    }
+    if (borderHasForeground(raw.data, raw.info.width, raw.info.height)) {
+      throw new AnimationError('AI animation cropped the character at a frame edge. Please try again.', 'cropped');
+    }
+    // Compare source pixels, not lossy WebP re-encodes, so codec noise cannot
+    // pass as motion and identical GIF pages are reliably rejected.
+    if (previousRaw) {
+      maxMotionFraction = Math.max(maxMotionFraction, frameMotionFraction(previousRaw, raw));
+    }
+    previousRaw = raw;
+
+    let png;
+    try {
+      png = await sharp(raw.data, {
+        raw: { width, height, channels: raw.info.channels },
+      })
         .webp({ quality: 82, alphaQuality: 92, effort: 4 })
         .toBuffer();
-    }
-    let stats;
-    try {
-      stats = await sharp(png).stats();
     } catch {
       throw new AnimationError('Could not inspect an animation frame.', 'invalid_gif');
     }
-    const alpha = stats.channels[3];
-    if (stats.isOpaque) {
-      throw new AnimationError('AI animation frames have an opaque background.', 'opaque');
-    }
-    if (!alpha || alpha.max < 128) {
-      throw new AnimationError('AI animation frames are empty.', 'empty');
-    }
     frames.push(png);
+  }
+  if (maxMotionFraction < MIN_MOTION_PIXEL_FRACTION) {
+    throw new AnimationError('AI animation produced duplicate frames with no visible motion. Please try again.', 'static');
   }
   return { width, height, frameCount: frames.length, frames };
 }
@@ -241,6 +327,7 @@ export async function generateExperienceAnimation(id, options = {}) {
   const visionModel = options.visionModel ?? OPENROUTER_VISION_MODEL;
   const imageModel = options.imageModel ?? OPENROUTER_IMAGE_MODEL;
   const imageQuality = options.imageQuality ?? OPENROUTER_IMAGE_QUALITY;
+  const imageComplexity = options.imageComplexity ?? OPENROUTER_IMAGE_COMPLEXITY;
   const dataCollection = options.dataCollection ?? OPENROUTER_DATA_COLLECTION;
   const zdr = options.zdr ?? OPENROUTER_ZDR;
   const animationsDir = options.animationsDir ?? ANIMATIONS_DIR;
@@ -253,6 +340,7 @@ export async function generateExperienceAnimation(id, options = {}) {
     }
     const meta = await sharp(characterPng).metadata();
     const aspectRatio = chooseAspectRatio(meta.width, meta.height);
+    const frameSize = chooseAnimationFrameSize(aspectRatio);
 
     const briefResult = await requestBrief({
       characterPng,
@@ -269,7 +357,9 @@ export async function generateExperienceAnimation(id, options = {}) {
       apiKey,
       model: imageModel,
       quality: imageQuality,
+      complexity: imageComplexity,
       aspectRatio,
+      frameSize,
       frameCount,
       frameDurationMs,
       dataCollection,
@@ -314,6 +404,8 @@ export async function generateExperienceAnimation(id, options = {}) {
           visionModel,
           imageModel,
           imageQuality,
+          imageComplexity,
+          frameSize,
           summary: brief.summary,
           cost: gifResult.usage?.cost ?? null,
         },

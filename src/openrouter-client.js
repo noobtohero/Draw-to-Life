@@ -9,6 +9,7 @@ import {
   OPENROUTER_DATA_COLLECTION,
   OPENROUTER_IMAGE_MODEL,
   OPENROUTER_IMAGE_QUALITY,
+  OPENROUTER_IMAGE_COMPLEXITY,
   OPENROUTER_VISION_MODEL,
   OPENROUTER_ZDR,
 } from './config.js';
@@ -138,15 +139,17 @@ const MOTION_PLANNER_SYSTEM_PROMPT = [
   'You plan short looping sprite animations for a single 2D drawing used as a WebAR character.',
   'Look at the character image and reply ONLY with one JSON object, no markdown:',
   '{"summary":"one short sentence about the character","imagePrompt":"detailed animation prompt"}',
-  'The imagePrompt must describe a seamless looping idle animation of this exact character:',
-  'same drawing style, line weight, colors, proportions and identity; subtle breathing, gentle sway/bob and small secondary motion (tail/ears/wings/arms if present);',
-  'full body centered and fully visible in every frame, stable size and position, no cropping;',
-  'flat 2D cartoon illustration matching the reference, transparent background, no text, no border, no ground shadow, no extra objects.',
+  'The imagePrompt must describe ONE clear, small, in-place looping idle action of this exact character:',
+  'same drawing style, line weight, colors, proportions and identity; anchored feet/base at the same position and scale in every frame;',
+  'the action returns to the starting pose (for example one gentle squash-and-stretch breath with a small head nod or tail/ear/arm follow-through);',
+  'movement clearly readable between frames, but no walking, jumping, spinning, traveling, zooming, cropping or camera movement;',
+  'whole character centered and fully inside the frame with generous empty margin in every frame;',
+  'flat 2D cartoon illustration matching the reference, transparent background that stays empty in every frame, no text, no border, no ground shadow, no extra objects.',
 ].join(' ');
 
 const MOTION_PLANNER_USER_PROMPT = [
-  'Inspect this processed character PNG and write an image-generation prompt for a short seamless idle animation loop.',
-  'Keep the character faithful to the reference; choose natural subtle motion that fits its shape.',
+  'Inspect this processed character PNG and write an image-generation prompt for one short, clearly visible in-place idle loop.',
+  'Keep the character faithful to the reference and choose one natural repeating motion that returns to its starting pose.',
   'Return only the JSON object: {"summary": "...", "imagePrompt": "..."}.',
 ].join(' ');
 
@@ -199,7 +202,9 @@ export async function requestAnimationGif({
   apiKey,
   model = OPENROUTER_IMAGE_MODEL,
   quality = OPENROUTER_IMAGE_QUALITY,
+  complexity = OPENROUTER_IMAGE_COMPLEXITY,
   aspectRatio = '1:1',
+  frameSize = null,
   frameCount,
   frameDurationMs,
   dataCollection = OPENROUTER_DATA_COLLECTION,
@@ -222,6 +227,10 @@ export async function requestAnimationGif({
   const provider = {};
   if (dataCollection) provider.data_collection = dataCollection;
   if (zdr) provider.zdr = true;
+  if (complexity) provider.options = { openai: { complexity } };
+  // For GIF output OpenAI expects an explicit per-frame pixel size (both edges
+  // multiples of 16); ratio presets do not work on all GIF routes.
+  const sizing = frameSize ? { size: frameSize } : { aspect_ratio: aspectRatio };
   const payload = await postOpenRouter({
     apiKey,
     baseUrl,
@@ -237,7 +246,7 @@ export async function requestAnimationGif({
       frame_count: frameCount,
       frame_duration_ms: frameDurationMs,
       background: 'transparent',
-      aspect_ratio: aspectRatio,
+      ...sizing,
       quality,
       ...(Object.keys(provider).length > 0 ? { provider } : {}),
     },

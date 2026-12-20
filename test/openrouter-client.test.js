@@ -42,7 +42,7 @@ test('requestAnimationBrief sends the character image to OpenRouter chat complet
   const body = JSON.parse(calls[0].options.body);
   assert.equal(body.model, 'vision/test-model');
   const userContent = body.messages[1].content;
-  assert.match(userContent[0].text, /idle animation loop/);
+  assert.match(userContent[0].text, /in-place idle loop/);
   assert.equal(
     userContent[1].image_url.url,
     `data:image/png;base64,${characterPng.toString('base64')}`,
@@ -65,10 +65,12 @@ test('requestAnimationGif requests a transparent GIF with input references', asy
     prompt: 'Idle sway animation',
     apiKey: 'test-key',
     model: 'image/test-model',
-    frameCount: 6,
+    frameCount: 8,
     frameDurationMs: 180,
     aspectRatio: '4:3',
+    frameSize: '768x576',
     quality: 'low',
+    complexity: 'high',
     dataCollection: 'deny',
     zdr: false,
     baseUrl: 'https://openrouter.example/api/v1',
@@ -81,12 +83,16 @@ test('requestAnimationGif requests a transparent GIF with input references', asy
   const body = JSON.parse(calls[0].options.body);
   assert.equal(body.model, 'image/test-model');
   assert.equal(body.output_format, 'gif');
-  assert.equal(body.frame_count, 6);
+  assert.equal(body.frame_count, 8);
   assert.equal(body.frame_duration_ms, 180);
   assert.equal(body.background, 'transparent');
-  assert.equal(body.aspect_ratio, '4:3');
+  assert.equal(body.size, '768x576');
+  assert.equal(body.aspect_ratio, undefined);
   assert.equal(body.quality, 'low');
-  assert.deepEqual(body.provider, { data_collection: 'deny' });
+  assert.deepEqual(body.provider, {
+    data_collection: 'deny',
+    options: { openai: { complexity: 'high' } },
+  });
   assert.equal(body.input_references[0].type, 'image_url');
   assert.match(body.input_references[0].image_url.url, /^data:image\/png;base64,/);
 });

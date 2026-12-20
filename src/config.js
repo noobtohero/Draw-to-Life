@@ -140,6 +140,13 @@ export const OPENROUTER_API_URL = (process.env.OPENROUTER_API_URL ?? 'https://op
 export const OPENROUTER_VISION_MODEL = process.env.OPENROUTER_VISION_MODEL ?? 'google/gemini-2.5-flash-lite';
 export const OPENROUTER_IMAGE_MODEL = process.env.OPENROUTER_IMAGE_MODEL ?? 'openai/gpt-image-2.6-flare';
 export const OPENROUTER_IMAGE_QUALITY = process.env.OPENROUTER_IMAGE_QUALITY ?? 'low';
+// OpenAI's provider-side planning effort for GPT Image: low | medium | high.
+// Higher effort keeps multi-frame GIF motion consistent (OpenRouter passes it
+// through provider.options.openai.complexity).
+const REQUESTED_IMAGE_COMPLEXITY = process.env.OPENROUTER_IMAGE_COMPLEXITY ?? 'high';
+export const OPENROUTER_IMAGE_COMPLEXITY = ['low', 'medium', 'high'].includes(REQUESTED_IMAGE_COMPLEXITY)
+  ? REQUESTED_IMAGE_COMPLEXITY
+  : 'high';
 export const OPENROUTER_DATA_COLLECTION = process.env.OPENROUTER_DATA_COLLECTION ?? 'deny';
 export const OPENROUTER_ZDR = process.env.OPENROUTER_ZDR === '1';
 export const ANIMATION_STATUS = Object.freeze({
@@ -149,7 +156,9 @@ export const ANIMATION_STATUS = Object.freeze({
   ready: 'ready',
   failed: 'failed',
 });
-export const ANIMATION_FRAME_COUNT = 6;
+// GPT Image's 4x2 GIF sheet is only sliced reliably when all eight cells are
+// filled; six-frame requests came back with garbled or duplicated frames.
+export const ANIMATION_FRAME_COUNT = 8;
 export const ANIMATION_FRAME_DURATION_MS = 180;
 export const ANIMATION_MIN_FRAMES = 2;
 export const ANIMATION_MAX_FRAMES = 12;

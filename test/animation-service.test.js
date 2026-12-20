@@ -8,6 +8,7 @@ import { ANIMATION_STATUS } from '../src/config.js';
 import {
   AnimationError,
   buildAnimationImagePrompt,
+  chooseAnimationFrameSize,
   chooseAspectRatio,
   decodeAnimationGif,
   generateExperienceAnimation,
@@ -31,6 +32,21 @@ test('chooseAspectRatio picks the closest supported ratio', () => {
   assert.equal(chooseAspectRatio(0, 100), '1:1');
 });
 
+test('chooseAnimationFrameSize returns multiples of 16 within the GIF sheet budget', () => {
+  assert.equal(chooseAnimationFrameSize('1:1'), '768x768');
+  assert.equal(chooseAnimationFrameSize('4:3'), '768x576');
+  assert.equal(chooseAnimationFrameSize('3:4'), '576x768');
+  assert.equal(chooseAnimationFrameSize('3:2'), '768x512');
+  assert.equal(chooseAnimationFrameSize('2:3'), '512x768');
+  assert.equal(chooseAnimationFrameSize('16:9'), '768x432');
+  assert.equal(chooseAnimationFrameSize('9:16'), '432x768');
+  for (const ratio of ['1:1', '4:3', '3:4', '3:2', '2:3', '16:9', '9:16']) {
+    const [width, height] = chooseAnimationFrameSize(ratio).split('x').map(Number);
+    assert.equal(width % 16, 0);
+    assert.equal(height % 16, 0);
+  }
+});
+
 test('parseAnimationBrief accepts JSON and fenced JSON, rejects unusable plans', () => {
   const parsed = parseAnimationBrief('{"summary":"Happy dino","imagePrompt":"A gentle looping idle sway of the green dinosaur."}');
   assert.equal(parsed.summary, 'Happy dino');
@@ -46,14 +62,38 @@ test('parseAnimationBrief accepts JSON and fenced JSON, rejects unusable plans',
 
 test('buildAnimationImagePrompt includes frame settings and reference instructions', () => {
   const prompt = buildAnimationImagePrompt('Gentle tail sway and breathing.', {
-    frameCount: 6,
+    frameCount: 8,
     frameDurationMs: 180,
   });
-  assert.match(prompt, /exactly 6 frames/);
+  assert.match(prompt, /exactly 8 frames/);
   assert.match(prompt, /180 ms per frame/);
   assert.match(prompt, /Gentle tail sway/);
+  assert.match(prompt, /first and last frames should match/);
+  assert.match(prompt, /15% empty transparent margin/);
   assert.match(prompt, /Transparent background/);
   assert.match(prompt, /no text/);
+});
+
+test('decodeAnimationGif rejects duplicate and cropped animation frames', async () => {
+  const transparent = { r: 0, g: 0, b: 0, alpha: 0 };
+  const green = { r: 40, g: 180, b: 90, alpha: 1 };
+  const makeFrame = (left) => sharp({
+    create: { width: 64, height: 64, channels: 4, background: transparent },
+  }).composite([{
+    input: { create: { width: 20, height: 20, channels: 4, background: green } },
+    left,
+    top: 22,
+  }]).png().toBuffer();
+
+  const duplicateGif = await sharp([await makeFrame(22), await makeFrame(22), await makeFrame(22)], {
+    join: { animated: true },
+  }).gif({ loop: 0, delay: [180, 180, 180], keepDuplicateFrames: true }).toBuffer();
+  await assert.rejects(decodeAnimationGif(duplicateGif), /duplicate frames/);
+
+  const croppedGif = await sharp([await makeFrame(0), await makeFrame(4)], {
+    join: { animated: true },
+  }).gif({ loop: 0, delay: [180, 180], keepDuplicateFrames: true }).toBuffer();
+  await assert.rejects(decodeAnimationGif(croppedGif), /cropped the character/);
 });
 
 test('decodeAnimationGif extracts normalized transparent frames', async () => {
@@ -133,6 +173,8 @@ test('generateExperienceAnimation writes frames/manifest and marks the record re
       apiKey: 'test-key',
       fetchImpl,
       animationsDir: tempAnimations,
+      imageQuality: 'low',
+      imageComplexity: 'high',
     });
     assert.equal(record.animationStatus, ANIMATION_STATUS.ready);
     assert.equal(record.animation.frameCount, 4);
@@ -145,7 +187,15 @@ test('generateExperienceAnimation writes frames/manifest and marks the record re
     assert.equal(calls[0].body.model, 'google/gemini-2.5-flash-lite');
     assert.equal(calls[1].body.model, 'openai/gpt-image-2.6-flare');
     assert.match(calls[1].body.prompt, /gentle happy idle loop/i);
-    assert.equal(calls[1].body.aspect_ratio, '4:3');
+    assert.equal(calls[1].body.size, '768x576');
+    assert.equal(calls[1].body.aspect_ratio, undefined);
+    assert.equal(calls[1].body.complexity, undefined);
+    assert.deepEqual(calls[1].body.provider, {
+      data_collection: 'deny',
+      options: { openai: { complexity: 'high' } },
+    });
+    assert.equal(record.animationMeta.imageComplexity, 'high');
+    assert.equal(record.animationMeta.frameSize, '768x576');
 
     const manifest = JSON.parse(await readFile(path.join(tempAnimations, id, 'manifest.json'), 'utf8'));
     assert.equal(manifest.frameCount, 4);
