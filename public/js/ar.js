@@ -2,19 +2,22 @@ import * as THREE from 'three';
 import { MindARThree } from 'mindar-image-three';
 import { createCharacterAnimator } from './animation.js';
 import {
-  computeBillboardYaw,
+  computeStandingBasis,
   computeStandingPlacement,
-  smoothYaw,
+  worldUpFromDeviceOrientation,
 } from './ar-placement.js';
 
 // --- Placement constants (anchor space: marker width = 1 unit) ---------------
 const CHARACTER_WIDTH_FRACTION = 0.72; // character width relative to marker width
 const CHARACTER_MAX_HEIGHT_FRACTION = 0.88; // never taller than this share of marker height
 const FEET_MARGIN_FRACTION = 0.03; // gap between marker bottom and character feet
-// Marker-space -Z points out of the printed card toward the camera, so this
+// Marker-space +Z points out of the printed card toward the camera, so this
 // lifts the standing base slightly off the card surface.
-const CHARACTER_Z_OFFSET = -0.001;
-const BILLBOARD_RESPONSE_RATE = 10; // yaw smoothing speed (higher = snappier)
+const CHARACTER_Z_OFFSET = 0.001;
+// Smoothing speed for the world-up/facing orientation of the character rig.
+const ORIENTATION_RESPONSE_RATE = 12;
+// Camera-local up used when device orientation is unavailable or denied.
+const SCREEN_UP = Object.freeze({ x: 0, y: 1, z: 0 });
 
 // --- Tap gesture constants ----------------------------------------------------
 const TAP_MAX_MOVE_PX = 12;
@@ -48,13 +51,15 @@ let lastAnimationFrameIndex = -1;
 let mindarThree = null;
 let character = null;
 let characterPivot = null;
+let characterRig = null;
 let placement = null;
 let characterHeight = 0;
 let animator = null;
 let state = 'loading';
 let tapStart = null;
-let billboardYaw = 0;
-let hasBillboardYaw = false;
+let gravityTracker = null;
+let hasRigOrientation = false;
+const lastFront = new THREE.Vector3(0, 1, 0);
 
 function setState(nextState, options = {}) {
   state = nextState;
@@ -184,27 +189,82 @@ function setupTapDetection() {
   window.addEventListener('pointercancel', () => { tapStart = null; });
 }
 
-function teardownExperience() {
-  if (!mindarThree) return;
-  try {
-    mindarThree.renderer.setAnimationLoop(null);
-    mindarThree.stop();
-  } catch {
-    // Stopping a partially started controller can throw; clearing the container below is enough.
+// window.orientation reports the viewport rotation with positive angles
+// counter-clockwise (matching the DeviceOrientation gravity transform), while
+// screen.orientation.angle has had browser inconsistencies in landscape.
+function getScreenOrientationAngle() {
+  const legacyAngle = window.orientation;
+  if (typeof legacyAngle === 'number' && Number.isFinite(legacyAngle)) return legacyAngle;
+  const angle = window.screen?.orientation?.angle;
+  if (typeof angle === 'number' && Number.isFinite(angle)) {
+    return angle > 180 ? angle - 360 : angle;
   }
-  elements.container.replaceChildren();
+  return 0;
+}
+
+// Must be called synchronously from the click gesture on iOS 13+.
+function requestOrientationPermission() {
+  const OrientationEvent = window.DeviceOrientationEvent;
+  if (!OrientationEvent) return Promise.resolve('unsupported');
+  if (typeof OrientationEvent.requestPermission !== 'function') return Promise.resolve('granted');
+  try {
+    return OrientationEvent.requestPermission()
+      .then((result) => (result === 'granted' ? 'granted' : 'denied'))
+      .catch(() => 'denied');
+  } catch {
+    return Promise.resolve('denied');
+  }
+}
+
+function createGravityTracker() {
+  let up = null;
+  const onDeviceOrientation = (event) => {
+    const next = worldUpFromDeviceOrientation({
+      beta: event.beta,
+      gamma: event.gamma,
+      screenAngle: getScreenOrientationAngle(),
+    });
+    if (next) up = next;
+  };
+  window.addEventListener('deviceorientation', onDeviceOrientation);
+  return {
+    getUp: () => up,
+    dispose: () => window.removeEventListener('deviceorientation', onDeviceOrientation),
+  };
+}
+
+function disposeGravityTracker() {
+  gravityTracker?.dispose();
+  gravityTracker = null;
+}
+
+function teardownExperience() {
+  disposeGravityTracker();
+  if (mindarThree) {
+    try {
+      mindarThree.renderer.setAnimationLoop(null);
+      mindarThree.stop();
+    } catch {
+      // Stopping a partially started controller can throw; clearing the container below is enough.
+    }
+    elements.container.replaceChildren();
+  }
   mindarThree = null;
   character = null;
   characterPivot = null;
+  characterRig = null;
   placement = null;
   animator = null;
   tapStart = null;
-  billboardYaw = 0;
-  hasBillboardYaw = false;
+  hasRigOrientation = false;
+  lastFront.set(0, 1, 0);
   lastAnimationFrameIndex = -1;
 }
 
 async function startCamera() {
+  // Ask for orientation access while the click gesture is still active; this
+  // resolves immediately on platforms without an explicit permission prompt.
+  const orientationAccess = requestOrientationPermission();
   setState('loading');
   teardownExperience();
 
@@ -250,23 +310,22 @@ async function startCamera() {
     character.position.set(0, placement.meshLocalY, 0);
     character.visible = false;
 
-    // Card lies flat on a table: marker normal is vertical. In MindAR anchor
-    // space -Z points out of the card (up), so tilting the character plane
-    // -90deg about X makes its local +Y (head) point up and its front normal
-    // face the camera's horizontal side. Yaw around Z keeps it facing camera.
+    // Pivot at the feet on the card surface. The character rig's local +Y is
+    // world up and its +Z front faces the camera; ar-placement computes that
+    // basis each frame so flat, propped and upright cards all stand correctly.
     characterPivot = new THREE.Group();
     characterPivot.position.set(placement.pivot.x, placement.pivot.y, placement.pivot.z);
-    const standingRig = new THREE.Group();
-    standingRig.rotation.x = -Math.PI / 2;
-    standingRig.add(character);
-    characterPivot.add(standingRig);
+    characterRig = new THREE.Group();
+    characterRig.add(character);
+    characterPivot.add(characterRig);
     anchor.group.add(characterPivot);
 
     animator = createCharacterAnimator();
 
     anchor.onTargetFound = () => {
       character.visible = true;
-      hasBillboardYaw = false;
+      hasRigOrientation = false;
+      lastFront.set(0, 1, 0);
       lastAnimationFrameIndex = -1;
       animator.reset();
       setState('tracking');
@@ -276,11 +335,30 @@ async function startCamera() {
       setState('lost');
     };
 
+    const orientationPermission = await orientationAccess;
+    if (orientationPermission === 'granted') {
+      gravityTracker = createGravityTracker();
+    }
     await startWithCameraErrorPassthrough(mindarThree);
     setState('scanning');
 
     const cameraWorld = new THREE.Vector3();
     const cameraLocal = new THREE.Vector3();
+    const cameraWorldQuaternion = new THREE.Quaternion();
+    const anchorWorldInverse = new THREE.Matrix4();
+    const upCamera = new THREE.Vector3();
+    const upMarker = new THREE.Vector3();
+    const toCamera = new THREE.Vector3();
+    const pivotVector = new THREE.Vector3(
+      placement.pivot.x,
+      placement.pivot.y,
+      placement.pivot.z,
+    );
+    const rightVector = new THREE.Vector3();
+    const upVector = new THREE.Vector3();
+    const frontVector = new THREE.Vector3();
+    const targetMatrix = new THREE.Matrix4();
+    const targetQuaternion = new THREE.Quaternion();
     let lastFrameTime = null;
     renderer.setAnimationLoop((time) => {
       const dt = lastFrameTime === null ? 0 : Math.max(0, (time - lastFrameTime) / 1000);
@@ -296,27 +374,50 @@ async function startCamera() {
         }
         animator.update(dt);
         const pose = animator.getPose();
-        // Jump/bob move along local Y (world up when the card lies flat);
-        // squash/stretch scale within the character plane.
+        // Jump/bob move along the rig's local Y (world up); squash/stretch
+        // scale within the character plane.
         character.position.y = placement.meshLocalY + pose.offsetY * characterHeight;
         character.scale.set(pose.scaleX, pose.scaleY, 1);
 
         anchor.group.updateWorldMatrix(true, false);
+        camera.updateWorldMatrix(true, false);
         camera.getWorldPosition(cameraWorld);
+        camera.getWorldQuaternion(cameraWorldQuaternion);
         cameraLocal.copy(cameraWorld);
         anchor.group.worldToLocal(cameraLocal);
-        const targetYaw = computeBillboardYaw({
-          camera: cameraLocal,
-          pivot: placement.pivot,
-          fallbackYaw: billboardYaw,
-        });
-        if (!hasBillboardYaw) {
-          billboardYaw = targetYaw;
-          hasBillboardYaw = true;
+
+        const gravityUp = gravityTracker?.getUp();
+        if (gravityUp) {
+          upCamera.set(gravityUp.x, gravityUp.y, gravityUp.z);
         } else {
-          billboardYaw = smoothYaw(billboardYaw, targetYaw, dt, BILLBOARD_RESPONSE_RATE);
+          upCamera.set(SCREEN_UP.x, SCREEN_UP.y, SCREEN_UP.z);
         }
-        characterPivot.rotation.z = billboardYaw;
+        upMarker
+          .copy(upCamera)
+          .applyQuaternion(cameraWorldQuaternion)
+          .transformDirection(anchorWorldInverse.copy(anchor.group.matrixWorld).invert());
+        toCamera.copy(cameraLocal).sub(pivotVector);
+
+        const basis = computeStandingBasis({
+          up: upMarker,
+          toCamera,
+          fallbackFront: lastFront,
+        });
+        if (basis) {
+          rightVector.set(basis.right.x, basis.right.y, basis.right.z);
+          upVector.set(basis.up.x, basis.up.y, basis.up.z);
+          frontVector.set(basis.front.x, basis.front.y, basis.front.z);
+          targetMatrix.makeBasis(rightVector, upVector, frontVector);
+          targetQuaternion.setFromRotationMatrix(targetMatrix);
+          if (!hasRigOrientation) {
+            characterRig.quaternion.copy(targetQuaternion);
+            hasRigOrientation = true;
+          } else {
+            const alpha = 1 - Math.exp(-ORIENTATION_RESPONSE_RATE * dt);
+            characterRig.quaternion.slerp(targetQuaternion, alpha);
+          }
+          lastFront.copy(frontVector);
+        }
       }
       renderer.render(scene, camera);
     });

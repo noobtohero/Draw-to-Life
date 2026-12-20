@@ -1,6 +1,12 @@
-// Pure placement math for the AR character standing upright on the card.
-// Marker space: marker width = 1, marker plane = XY, marker normal/up = +Z.
-// The card is expected to lie flat on a table/floor, so +Z points up from it.
+// Pure placement and orientation math for the AR character.
+// Marker space: marker width = 1, marker plane = XY, marker +Z points out of
+// the printed card toward the camera. The card can lie flat, be propped up, or
+// be held upright, so the character's world-up and facing are computed each
+// frame instead of assuming a tabletop pose.
+
+const DEG_TO_RAD = Math.PI / 180;
+const MIN_VECTOR_LENGTH = 1e-9;
+const MIN_FRONT_PROJECTION = 1e-6;
 
 export function computeStandingPlacement({
   markerHeight,
@@ -30,30 +36,113 @@ export function computeStandingPlacement({
   };
 }
 
+function vectorLength(vector) {
+  return Math.hypot(vector.x, vector.y, vector.z);
+}
+
+function normalizeVector(vector) {
+  if (
+    !vector ||
+    !Number.isFinite(vector.x) ||
+    !Number.isFinite(vector.y) ||
+    !Number.isFinite(vector.z)
+  ) {
+    return null;
+  }
+  const length = vectorLength(vector);
+  if (!(length > MIN_VECTOR_LENGTH)) return null;
+  return { x: vector.x / length, y: vector.y / length, z: vector.z / length };
+}
+
+function dot(a, b) {
+  return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+function cross(a, b) {
+  return {
+    x: a.y * b.z - a.z * b.y,
+    y: a.z * b.x - a.x * b.z,
+    z: a.x * b.y - a.y * b.x,
+  };
+}
+
+function projectOntoPlane(vector, normal) {
+  const projection = dot(vector, normal);
+  return {
+    x: vector.x - normal.x * projection,
+    y: vector.y - normal.y * projection,
+    z: vector.z - normal.z * projection,
+  };
+}
+
+function leastAlignedAxis(normal) {
+  const absX = Math.abs(normal.x);
+  const absY = Math.abs(normal.y);
+  const absZ = Math.abs(normal.z);
+  if (absX <= absY && absX <= absZ) return { x: 1, y: 0, z: 0 };
+  if (absY <= absZ) return { x: 0, y: 1, z: 0 };
+  return { x: 0, y: 0, z: 1 };
+}
+
 /**
- * Yaw around the marker normal so the standing character faces the camera.
- * The standing rig tilts the character -90 degrees about X: its local up maps
- * to marker -Z (out of the card when the card lies flat) and its front normal
- * maps to marker (0, +1, 0). After yaw around Z the normal is
- * (-sin(yaw), cos(yaw), 0), aimed at the camera's horizontal projection.
- * Returns fallbackYaw when the camera is directly overhead.
+ * Builds a right-handed basis for the character rig:
+ *   +Y = world up, +Z = front facing the camera, +X = viewer's right.
+ * When the camera lies along the up axis the projection is degenerate, so the
+ * previous front direction (or a deterministic perpendicular axis) is used.
  */
-export function computeBillboardYaw({ camera, pivot, fallbackYaw = 0, minHorizontalDistance = 1e-4 }) {
-  const dx = camera.x - pivot.x;
-  const dy = camera.y - pivot.y;
-  if (Math.hypot(dx, dy) < minHorizontalDistance) return fallbackYaw;
-  return Math.atan2(-dx, dy);
+export function computeStandingBasis({ up, toCamera, fallbackFront = null }) {
+  const normalizedUp = normalizeVector(up);
+  if (!normalizedUp) return null;
+
+  let front = projectOntoPlane(toCamera ?? { x: 0, y: 0, z: 0 }, normalizedUp);
+  if (vectorLength(front) < MIN_FRONT_PROJECTION && fallbackFront) {
+    front = projectOntoPlane(fallbackFront, normalizedUp);
+  }
+  if (vectorLength(front) < MIN_FRONT_PROJECTION) {
+    front = projectOntoPlane(leastAlignedAxis(normalizedUp), normalizedUp);
+  }
+
+  const normalizedFront = normalizeVector(front);
+  if (!normalizedFront) return null;
+  const right = normalizeVector(cross(normalizedUp, normalizedFront));
+  if (!right) return null;
+
+  return { right, up: normalizedUp, front: normalizedFront };
 }
 
-export function shortestAngleDelta(from, to) {
-  const raw = to - from;
-  return Math.atan2(Math.sin(raw), Math.cos(raw));
-}
+/**
+ * Converts DeviceOrientation beta/gamma (degrees) into the world-up direction
+ * in camera-local coordinates (+X right, +Y up on screen, +Z out of the screen).
+ * `screenAngle` follows window.orientation: positive angles rotate the device
+ * counter-clockwise from its natural orientation.
+ */
+export function worldUpFromDeviceOrientation({ beta, gamma, screenAngle = 0 } = {}) {
+  if (
+    !Number.isFinite(beta) ||
+    !Number.isFinite(gamma) ||
+    !Number.isFinite(screenAngle)
+  ) {
+    return null;
+  }
+  const betaRad = beta * DEG_TO_RAD;
+  const gammaRad = gamma * DEG_TO_RAD;
+  const screenRad = screenAngle * DEG_TO_RAD;
+  const cosBeta = Math.cos(betaRad);
+  const sinBeta = Math.sin(betaRad);
+  const cosGamma = Math.cos(gammaRad);
+  const sinGamma = Math.sin(gammaRad);
 
-export function smoothYaw(current, target, dt, responseRate = 10) {
-  if (!(dt > 0)) return current;
-  const delta = shortestAngleDelta(current, target);
-  const alpha = 1 - Math.exp(-responseRate * dt);
-  const next = current + delta * alpha;
-  return Math.atan2(Math.sin(next), Math.cos(next));
+  // World up expressed in the hardware device frame for R = Rz(a) Rx(b) Ry(g).
+  const deviceX = -sinGamma * cosBeta;
+  const deviceY = sinBeta;
+  const deviceZ = cosGamma * cosBeta;
+
+  // Rotate the device-frame vector into the current visual screen frame.
+  const cosScreen = Math.cos(screenRad);
+  const sinScreen = Math.sin(screenRad);
+  return normalizeVector({
+    x: cosScreen * deviceX - sinScreen * deviceY,
+    y: sinScreen * deviceX + cosScreen * deviceY,
+    z: deviceZ,
+  });
 }

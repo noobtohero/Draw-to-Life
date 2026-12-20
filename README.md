@@ -40,7 +40,7 @@ as-is. To regenerate them:
 | `npm run make-card -- --url <launch-url>` | Builds the themed A6 300 DPI trading-card PNG → `storage/cards/marker-card.png` |
 | `npm run fetch-bg-model` | Optional: downloads/caches the server ML background-removal model into `storage/models/` (gitignored) |
 | `npm run dev:https` | Serves the app over HTTPS on the LAN with a self-signed certificate (phone testing) |
-| `npm test` | Runs the Node test suite (61 tests) |
+| `npm test` | Runs the Node test suite (63 tests) |
 
 ### Optional AI idle animation (OpenRouter)
 
@@ -225,7 +225,8 @@ npm run dev:https
 This prints HTTPS URLs for every LAN IPv4 address, for example `https://192.168.1.20:3443/upload`.
 Open it on the iPhone, upload a drawing, tap **Prepare my experience**, wait for the result, then
 download the card from the result panel (or open the AR link directly). Tapping **Start camera**
-asks for camera permission.
+asks for camera permission (and, on iOS 13+, motion/orientation access for gravity-based upright
+tracking; denying it still works with the screen-up fallback).
 
 Notes:
 - The certificate covers `localhost`, `127.0.0.1` and all LAN IPv4 addresses at startup. If the
@@ -276,10 +277,13 @@ illustration. Regenerate the sample in order: `npm run make-marker` (unified art
 - [ ] Preparation reaches **ready** and shows the printable card preview and AR link.
 - [ ] Download/print the card at 100% scale; QR code opens `/ar/<id>` over HTTPS.
 - [ ] The AR page shows instructions and does not request the camera until **Start camera** is
-      tapped.
+      tapped. (iOS may then also prompt for motion/orientation access.)
 - [ ] Denying camera permission shows a readable error and **Try again** works after re-allowing.
 - [ ] Put the card flat on a table, hold the phone at an angle: the character stands upright on
       the card and turns to face the phone as you move around it.
+- [ ] Hold the card upright at 90° (or prop it up) and point the camera at it: the character
+      stands upright on the card. On iOS Safari, allow motion/orientation access when prompted;
+      if denied, the screen-up fallback still keeps the character upright facing the phone.
 - [ ] The character stays anchored on top of the card with an idle bounce.
 - [ ] Tapping the character triggers an upward jump, then idle resumes.
 - [ ] Moving the camera away shows the "Card lost" hint and hides the character; returning
@@ -325,16 +329,19 @@ and kept; opaque drawings use the heuristic script by default (or ML with
 - **Character:** transparent PNG on a `PlaneGeometry`, sized from the image aspect ratio and
   placed on the lower part of the marker. Material is unlit `MeshBasicMaterial` with alpha test
   and no depth write.
-- **Placement (`public/js/ar-placement.js` + `ar.js`):** the character is rigidly rigged to a
-  pivot at its feet on the card surface and stands 90° out of the card plane along the marker
-  normal; each frame its yaw rotates around the vertical marker normal so its front faces the
-  phone. This is a **tabletop mode**: lay the printed card flat on a table/floor and hold the
-  phone at ~30–60° (straight overhead makes the flat plane look edge-on; holding the card upright
-  in the hand points the character sideways).
+- **Placement & orientation (`public/js/ar-placement.js` + `ar.js`):** the character is rigidly
+  attached to a pivot at its feet on the card surface. Each frame the rig builds a right-handed
+  basis whose local +Y is world up and whose +Z (front) faces the camera, then slerps toward it.
+  World up comes from **device gravity** (`deviceorientation` beta/gamma combined with the screen
+  rotation angle; iOS 13+ orientation permission is requested from the **Start camera** tap),
+  so the character stands truly vertical on a card lying flat, propped up, or held upright at
+  90°. If sensors are missing, denied, or silent, `ar.js` falls back to **camera screen-up**,
+  keeping the character upright and facing the camera relative to the phone display. Degenerate
+  overhead views reuse the previous front direction; bob/jump remain in the rig's local up.
 - **Animation** (`public/js/animation.js`): a pure state machine with no three.js or DOM
   dependencies — idle bob (cosine), jump (crouch → arc → land, stretch/squash) and a clamp on
   frame gaps so returning from a background tab does not skip the jump. `ar.js` maps its poses
-  onto the mesh inside the standing rig: jump/bob move along local up (out of the card) and
+  onto the mesh inside the standing rig: jump/bob move along the rig's world-up axis and
   squash/stretch scales within the character plane.
 - **Tap:** pointer down/up within 12px and 400ms, raycast against the character mesh only while
   tracking. Pointer drags do not trigger jumps. The raycast follows the rig's current transform.
@@ -405,6 +412,8 @@ test/                       node:test suites + animated GIF test fixture
   frames, bounded dimensions, vendor immutable caching).
 - **Print/tracking mechanics:** automated checks cover exact target aspect ratio, 300 DPI card
   dims, QR decode from the rendered card, and standing-rig tracking under an oblique fake camera.
+  Upright orientation uses device gravity with a camera screen-up fallback, so flat, propped and
+  upright cards are covered without changing marker tracking.
 - **HTTPS deployment:** live on Plesk at `https://ar.noobtohero.com`.
 - **Remaining manual device gate:** end-to-end Phase 2/3 workflow on a physical Android Chrome and
   iPhone Safari (upload → print card → scan QR → flat-card standing character → AI animation
@@ -416,8 +425,9 @@ test/                       node:test suites + animated GIF test fixture
 - **Phase 1 human test:** passed on a real iPhone (2026-12-19) after deployment — QR scan, camera
   permission, marker tracking, idle bounce and tap-to-jump were confirmed. The tap fix
   (MindAR CSS3D overlay no longer swallows pointer events) is live on production.
-- `npm test` — 61 tests pass: animation state machine, AR standing placement/billboard yaw
-  helpers, theme extraction (accent/secondary, transparency, grayscale fallback, color mixing), themed
+- `npm test` — 63 tests pass: animation state machine, AR standing placement plus upright
+  world-up basis (`DeviceOrientation` gravity/screen rotation and camera screen-up fallback),
+  theme extraction (accent/secondary, transparency, grayscale fallback, color mixing), themed
   marker/artwork determinism (default sample artwork byte-identical to the committed file),
   character-in-artwork pixel check, trading-card layout and unified artwork pixel check plus
   QR decode from the rendered 300 DPI card, 300 DPI output, compiled target format/aspect, upload
@@ -443,9 +453,11 @@ test/                       node:test suites + animated GIF test fixture
 - **Local card check:** the unified dino + themed-marker artwork was rendered, compiled, and
   displayed on the themed trading card; its QR decoded to the expected launch URL. Layout tests
   verify the QR sits below the artwork and that the printed illustration pixels match the target.
-- **Standing AR check:** using a tilted (vertically compressed) card image as Chromium's fake
-  camera, the character tracked, stood upright out of the card with feet anchored, faced the
-  camera without mirroring, and a synthetic tap triggered the jump with no console errors.
+- **Hybrid orientation check:** automated tests cover gravity vectors for portrait/landscape/flat
+  and tilted phones, screen rotation, upright/propped/flat card bases, and the degenerate overhead
+  case. A local Chromium fake-camera smoke checks both the sensor path (synthetic
+  `deviceorientation`) and the screen-up fallback; physical iPhone Safari permission prompt +
+  Android Chrome gravity behavior remain in the manual device gate.
 - **Optional ML path check (with `BACKGROUND_REMOVAL=auto`):** `npm run fetch-bg-model` cached
   `xrds/isnet-general-onnx-int8` (q8) in `storage/models/`; removing the background from
   `assets/drawings/sample-dino.png` via the ML path took ~5.5 s warm; the browser worker path and
@@ -468,7 +480,8 @@ test/                       node:test suites + animated GIF test fixture
   each change (no model download required). Optional ML mode additionally needs the server to
   fetch/cache ISNet into `storage/models/` (or run `npm run fetch-bg-model` on the server).
 - **Not yet verified on a real phone:** the Phase 2/3 flow end-to-end on iPhone/Android, the new
-  trading-card design printed and tracked under real lighting/paper conditions, standing-rig
-  orientation/height on physical prints, AI animation playback and optional on-device WASM ML +
-  browser cache on iOS Safari/Android Chrome. Those are the remaining manual checks (Phase 3 exit
-  requires at least one Android and one iOS device pass).
+  trading-card design printed and tracked under real lighting/paper conditions, gravity-based
+  standing orientation on a physical iPhone Safari permission prompt and Android Chrome (plus
+  upright-card tracking), AI animation playback and optional on-device WASM ML + browser cache on
+  iOS Safari/Android Chrome. Those are the remaining manual checks (Phase 3 exit requires at
+  least one Android and one iOS device pass).
