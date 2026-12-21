@@ -83,6 +83,12 @@ out
 dist
 .output
 
+# Draw to Life runtime data (uploads, generated cards, local database)
+storage/
+*.db
+*.db-wal
+*.db-shm
+
 # NitroJS
 .nitro/
 

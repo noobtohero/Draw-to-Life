@@ -1,0 +1,63 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { createApp } from '../server.js';
+import { applyMigrations } from '../src/db/migrate.js';
+import { IN_MEMORY_DATABASE, openDatabase } from '../src/db/sqlite.js';
+
+const MISSING_BUILD_DIR = 'test/fixtures/does-not-exist';
+
+async function withServer(run) {
+  const db = openDatabase(IN_MEMORY_DATABASE);
+  applyMigrations(db);
+  const app = createApp({ db, buildDir: MISSING_BUILD_DIR });
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const { port } = server.address();
+  try {
+    await run(`http://127.0.0.1:${port}`);
+  } finally {
+    server.close();
+    db.close();
+  }
+}
+
+test('the health endpoint reports the database state', async () => {
+  await withServer(async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/api/health`);
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.status, 'ok');
+    assert.equal(body.database, 'ok');
+  });
+});
+
+test('the public config endpoint exposes only client-safe values', async () => {
+  await withServer(async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/api/config`);
+    assert.equal(response.status, 200);
+    const body = await response.json();
+
+    assert.equal(body.homeRecentCharactersLimit, 12);
+    assert.equal(body.markerDictionary, 'ARUCO_MIP_36h12');
+    assert.equal(body.aiAnimationEnabled, false);
+    assert.equal(body.openRouterApiKey, undefined);
+  });
+});
+
+test('unknown routes answer with a JSON error', async () => {
+  await withServer(async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/api/does-not-exist`);
+    assert.equal(response.status, 404);
+    const body = await response.json();
+    assert.equal(body.error.code, 'not_found');
+  });
+});
+
+test('a missing frontend build is reported instead of crashing', async () => {
+  await withServer(async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/`);
+    assert.equal(response.status, 503);
+    assert.match(await response.text(), /npm run build/);
+  });
+});
