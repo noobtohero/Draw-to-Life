@@ -1,6 +1,6 @@
-import sharp from 'sharp';
 import { AR_MARKER_SIZE_MM, PUBLIC_BASE_URL } from '../config.js';
 import { markerFootprintCells, markerSquareCells } from './marker.js';
+import { loadSharp } from './sharp-loader.js';
 
 export const CARD_DPI = 300;
 export const MILLIMETRES_PER_INCH = 25.4;
@@ -72,6 +72,7 @@ export async function renderCardPng({
   markerSizeMm = AR_MARKER_SIZE_MM,
   playUrl,
 }) {
+  const sharp = await loadSharp();
   const canvasWidth = mmToPixels(CARD_LAYOUT_MM.width);
   const canvasHeight = mmToPixels(CARD_LAYOUT_MM.height);
   const layers = [];

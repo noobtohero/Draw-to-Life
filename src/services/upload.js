@@ -1,5 +1,5 @@
-import sharp from 'sharp';
 import { UPLOAD_MAX_PIXELS, UPLOAD_MIN_DIMENSION } from '../config.js';
+import { loadSharp } from './sharp-loader.js';
 
 export const ALLOWED_UPLOAD_MIMES = Object.freeze(['image/png', 'image/jpeg']);
 
@@ -37,6 +37,8 @@ function countTransparentPixels(rgba) {
  * original never carries camera, location or device information.
  */
 export async function normalizeUploadedImage(buffer, mimeType) {
+  const sharp = await loadSharp();
+
   if (!ALLOWED_UPLOAD_MIMES.includes(mimeType)) {
     throw new UploadValidationError(
       'unsupported_media_type',

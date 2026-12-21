@@ -1,4 +1,4 @@
-import sharp from 'sharp';
+import { loadSharp } from './sharp-loader.js';
 
 // Paper-background removal tuning.
 //
@@ -180,6 +180,7 @@ export function removePaperBackground(rgba, width, height, options = {}) {
 
 /** Encodes raw RGBA pixels as a PNG buffer. */
 export async function encodePng(rgba, width, height) {
+  const sharp = await loadSharp();
   return sharp(rgba, { raw: { width, height, channels: 4 } }).png().toBuffer();
 }
 

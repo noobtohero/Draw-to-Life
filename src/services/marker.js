@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module';
-import sharp from 'sharp';
 import { AR_MARKER_DICTIONARY, AR_MARKER_SIZE_MM } from '../config.js';
+import { loadSharp } from './sharp-loader.js';
 
 const require = createRequire(import.meta.url);
 
@@ -138,6 +138,7 @@ export function renderMarkerPixels({
 
 /** Renders a marker as a PNG buffer. */
 export async function renderMarkerPng(options) {
+  const sharp = await loadSharp();
   const { pixels, width, height } = renderMarkerPixels(options);
   return sharp(pixels, { raw: { width, height, channels: 4 } }).png().toBuffer();
 }
@@ -149,6 +150,7 @@ export async function renderMarkerPng(options) {
  * needs a plain border around the marker to find its contour.
  */
 export async function detectMarkerIds(pngBuffer, dictionaryName = AR_MARKER_DICTIONARY) {
+  const sharp = await loadSharp();
   const { data, info } = await sharp(pngBuffer)
     .ensureAlpha()
     .raw()

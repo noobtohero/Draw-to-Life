@@ -1,5 +1,4 @@
 import { readFile } from 'node:fs/promises';
-import sharp from 'sharp';
 import { getAsset, insertAsset } from '../domain/assets.js';
 import { CHARACTER_STATUS, updateCharacter } from '../domain/characters.js';
 import {
@@ -10,6 +9,7 @@ import {
 } from './background-removal.js';
 import { TRANSPARENT_ALPHA_MAX, TRANSPARENT_MIN_FRACTION } from './upload.js';
 import { assetAbsolutePath, assetRelativePath, createAssetId } from './assets.js';
+import { loadSharp } from './sharp-loader.js';
 import { writeAssetFile } from './storage.js';
 
 export const PREVIEW_MAX_DIMENSION = 512;
@@ -55,6 +55,7 @@ async function storeAsset({ db, purpose, buffer, width, height }) {
  * original is never modified.
  */
 export async function prepareCharacterCutout({ db, character, sourceAsset }) {
+  const sharp = await loadSharp();
   const sourcePath = assetAbsolutePath(sourceAsset.storage_key);
   const buffer = await readFile(sourcePath);
   const { data, info } = await sharp(buffer)
