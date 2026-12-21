@@ -131,3 +131,16 @@ Use **Discover → Code → Test → Review → Commit → Push → Report** whe
 
 ## Project-specific extensions
 Keep domain rules, deployment constraints, directory layouts, tool schemas, and architectural decisions in project-owned documents or scoped `AGENTS.md` files. Link relevant documents when they exist, and do not turn local preferences into universal mandates.
+
+### Deployment workflow (Draw-to-Life)
+
+- **Production URL:** `https://ar.noobtohero.com` (Plesk hosting, Phusion Passenger, application startup file `server.cjs`).
+- **Deploy trigger:** Plesk auto-deploys from `origin/main`. `main` is the production branch; `dev/plan2` is the working branch.
+- **After implementing code:** run the test suite, review the diff for secrets and unrelated changes, commit, then push `origin/dev/plan2` and `origin/main` in that order. Report the commit id, both push results, and the verification result.
+- **Gate for `main`:** push `main` only when the change passes the project's tests and the affected routes are functional in the deployed app. Otherwise push `dev/plan2` only and state why `main` was held back.
+- **Commit messages:** Conventional Commits (`feat:`, `fix:`, `chore:`, `docs:`, `refactor:`, `test:`) with a short imperative summary.
+- **Push identity:** pushes use the `noobtohero` GitHub account (`$env:GH_TOKEN = (gh auth token --user noobtohero)`); the default `gh` account has no write access to this repository.
+- **No force pushes, no history rewrites:** fix mistakes with a new commit or a revert.
+- **Secrets:** `.env` stays ignored and untracked; server-only values (for example `OPENROUTER_API_KEY`) live in the Plesk environment and never enter the repository, logs, or the browser bundle.
+- **Build output:** `public/build/` (Vite output) is tracked in git and deployed as-is — rebuild it with `npm run build` and include it in the same commit as the source change.
+- **Post-deploy check:** after pushing `main`, verify `https://ar.noobtohero.com/api/health` and the affected route respond correctly, and report the result. If the deploy is broken, revert `main` to the last known-good commit with a revert commit and say so.
