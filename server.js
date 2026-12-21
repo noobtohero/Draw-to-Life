@@ -7,26 +7,9 @@ import { createApp, createServices } from './src/app.js';
 
 export { createApp, createServices };
 
-/**
- * Opens the database and applies the migrations.
- *
- * A database failure must not take the whole site down: the pages stay
- * reachable and the API answers with a clear "database unavailable" error, so
- * the deployment shows what is wrong instead of a blank 500.
- */
-export function openDatabaseWithMigrations(databasePath = DATABASE_PATH) {
-  try {
-    const db = openDatabase(databasePath);
-    applyMigrations(db);
-    return { db, error: null };
-  } catch (error) {
-    console.error('The database could not be opened:', error);
-    return { db: null, error };
-  }
-}
-
 export function startServer({ port = PORT, host = HOST } = {}) {
-  const { db, error } = openDatabaseWithMigrations();
+  const db = openDatabase(DATABASE_PATH);
+  applyMigrations(db);
 
   const services = createServices({ db });
   const recovered = services.jobRunner.recoverInterruptedJobs();
@@ -42,9 +25,6 @@ export function startServer({ port = PORT, host = HOST } = {}) {
 
   const server = app.listen(port, host, () => {
     console.log(`${APP_NAME} listening on http://${host}:${port}`);
-    if (error) {
-      console.error('The application is running without a database; API routes will fail.');
-    }
   });
 
   return { app, server, db, services };

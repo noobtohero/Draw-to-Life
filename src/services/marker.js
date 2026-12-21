@@ -3,17 +3,7 @@ import sharp from 'sharp';
 import { AR_MARKER_DICTIONARY, AR_MARKER_SIZE_MM } from '../config.js';
 
 const require = createRequire(import.meta.url);
-
-// The ArUco library is loaded lazily so the server can start even when the
-// dependency is not installed yet; only marker rendering needs it.
-let arucoLibrary = null;
-
-function loadAruco() {
-  if (!arucoLibrary) {
-    arucoLibrary = require('js-aruco2');
-  }
-  return arucoLibrary;
-}
+const { AR } = require('js-aruco2');
 
 /**
  * The ArUco marker grid.
@@ -34,15 +24,6 @@ export class MarkerError extends Error {
 }
 
 function getDictionary(dictionaryName = AR_MARKER_DICTIONARY) {
-  let AR;
-  try {
-    ({ AR } = loadAruco());
-  } catch (error) {
-    throw new MarkerError(
-      'marker_library_missing',
-      'The ArUco marker library is not installed on this server.',
-    );
-  }
   try {
     return new AR.Dictionary(dictionaryName);
   } catch (error) {
@@ -167,16 +148,7 @@ export async function detectMarkerIds(pngBuffer, dictionaryName = AR_MARKER_DICT
     }
   }
 
-  let Detector;
-  try {
-    ({ Detector } = loadAruco().AR);
-  } catch (error) {
-    throw new MarkerError(
-      'marker_library_missing',
-      'The ArUco marker library is not installed on this server.',
-    );
-  }
-  const detector = new Detector({ dictionaryName });
+  const detector = new AR.Detector({ dictionaryName });
   const markers = detector.detect({
     width: info.width + margin * 2,
     height: info.height + margin * 2,

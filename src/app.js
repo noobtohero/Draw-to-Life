@@ -3,7 +3,7 @@ import express from 'express';
 import { getAsset } from './domain/assets.js';
 import { CHARACTER_STATUS, getCharacter, updateCharacter } from './domain/characters.js';
 import { JOB_TYPE } from './domain/jobs.js';
-import { HttpError, errorHandler, notFoundHandler } from './middleware/error.js';
+import { errorHandler, notFoundHandler } from './middleware/error.js';
 import { createRateLimiter } from './middleware/rate-limit.js';
 import { createApiRouter } from './routes/api.js';
 import { createCreatorRouter } from './routes/creator.js';
@@ -17,44 +17,31 @@ import { UPLOAD_RATE_LIMIT_MAX, UPLOAD_RATE_LIMIT_WINDOW_MS } from './config.js'
 // small instance and parallel segmentation would starve the web server.
 export const JOB_CONCURRENCY = 1;
 
-function createUnavailableJobRunner() {
-  // Without a database no job can be persisted, so the runner reports every
-  // request as unavailable instead of failing with a driver error.
-  return {
-    register() {},
-    enqueue() {},
-    run: async () => null,
-    recoverInterruptedJobs: () => 0,
-  };
-}
-
 export function createServices({ db }) {
   const queue = createJobQueue({ concurrency: JOB_CONCURRENCY });
-  const jobRunner = db ? createJobRunner({ db, queue }) : createUnavailableJobRunner();
+  const jobRunner = createJobRunner({ db, queue });
 
-  if (db) {
-    jobRunner.register(JOB_TYPE.backgroundRemoval, async (job) => {
-      const character = getCharacter(db, job.character_id);
-      if (!character) {
-        const error = new Error('The character does not exist.');
-        error.code = 'character_not_found';
-        throw error;
-      }
+  jobRunner.register(JOB_TYPE.backgroundRemoval, async (job) => {
+    const character = getCharacter(db, job.character_id);
+    if (!character) {
+      const error = new Error('The character does not exist.');
+      error.code = 'character_not_found';
+      throw error;
+    }
 
-      const sourceAsset = getAsset(db, character.original_asset_id);
-      if (!sourceAsset) {
-        const error = new Error('The original image is missing.');
-        error.code = 'original_asset_missing';
-        throw error;
-      }
+    const sourceAsset = getAsset(db, character.original_asset_id);
+    if (!sourceAsset) {
+      const error = new Error('The original image is missing.');
+      error.code = 'original_asset_missing';
+      throw error;
+    }
 
-      updateCharacter(db, character.id, {
-        status: CHARACTER_STATUS.processing,
-        updated_at: new Date().toISOString(),
-      });
-      return prepareCharacterCutout({ db, character, sourceAsset });
+    updateCharacter(db, character.id, {
+      status: CHARACTER_STATUS.processing,
+      updated_at: new Date().toISOString(),
     });
-  }
+    return prepareCharacterCutout({ db, character, sourceAsset });
+  });
 
   const uploadRateLimiter = createRateLimiter({
     windowMs: UPLOAD_RATE_LIMIT_WINDOW_MS,
@@ -70,17 +57,7 @@ export function createApp({ db, buildDir, jobRunner, uploadRateLimiter } = {}) {
   app.use(compression());
   app.use(express.json({ limit: '1mb' }));
   app.use(createApiRouter({ db }));
-
-  if (db) {
-    app.use(createCreatorRouter({ db, jobRunner, uploadRateLimiter }));
-  } else {
-    // The pages stay reachable, but every data route explains that the
-    // database is unavailable.
-    app.use('/api', (req, res, next) => {
-      next(new HttpError(503, 'database_unavailable', 'The database is not available right now.'));
-    });
-  }
-
+  app.use(createCreatorRouter({ db, jobRunner, uploadRateLimiter }));
   app.use(createPagesRouter(buildDir ? { buildDir } : {}));
   app.use(notFoundHandler);
   app.use(errorHandler);

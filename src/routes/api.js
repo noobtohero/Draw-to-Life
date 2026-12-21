@@ -16,15 +16,11 @@ export function createApiRouter({ db }) {
 
   router.get('/api/health', (req, res) => {
     let database = 'ok';
-    if (!db) {
+    try {
+      db.prepare('SELECT 1').get();
+    } catch (error) {
+      console.error('Health check could not reach the database', error);
       database = 'error';
-    } else {
-      try {
-        db.prepare('SELECT 1').get();
-      } catch (error) {
-        console.error('Health check could not reach the database', error);
-        database = 'error';
-      }
     }
     res.status(database === 'ok' ? 200 : 503).json({
       status: database === 'ok' ? 'ok' : 'degraded',
