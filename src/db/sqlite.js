@@ -2,19 +2,30 @@ import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 
 // `node:sqlite` is a built-in module since Node.js 22.5. It is imported
-// dynamically so an outdated host produces a readable message instead of a
-// "module not found" stack trace.
-const { DatabaseSync } = await import('node:sqlite').catch(() => {
-  throw new Error(
-    'The database driver is unavailable. This application requires Node.js 22.5 or newer (node:sqlite).',
-  );
-});
+// dynamically and its absence is not fatal: the server then starts without a
+// database and the API routes report that the database is unavailable.
+let DatabaseSync = null;
+try {
+  ({ DatabaseSync } = await import('node:sqlite'));
+} catch {
+  DatabaseSync = null;
+}
 
 export const BUSY_TIMEOUT_MS = 5000;
 
 export const IN_MEMORY_DATABASE = ':memory:';
 
+export function isSqliteAvailable() {
+  return DatabaseSync !== null;
+}
+
 export function openDatabase(filePath) {
+  if (!DatabaseSync) {
+    throw new Error(
+      'The database driver is unavailable. This application requires Node.js 22.5 or newer (node:sqlite).',
+    );
+  }
+
   if (filePath !== IN_MEMORY_DATABASE) {
     mkdirSync(path.dirname(path.resolve(filePath)), { recursive: true });
   }
