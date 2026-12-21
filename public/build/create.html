@@ -4,10 +4,11 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>สร้างการ์ด — Draw to Life</title>
-    <script type="module" crossorigin src="/assets/create-9QP2xIL0.js"></script>
-    <link rel="modulepreload" crossorigin href="/assets/styles-Bzg3MxyJ.js">
+    <script type="module" crossorigin src="/assets/create-DZUzM76h.js"></script>
+    <link rel="modulepreload" crossorigin href="/assets/styles-DpnlsFjw.js">
     <link rel="modulepreload" crossorigin href="/assets/api-15bcyI_S.js">
-    <link rel="stylesheet" crossorigin href="/assets/styles-BZqGy-N4.css">
+    <link rel="modulepreload" crossorigin href="/assets/owner-token-Caqme_P2.js">
+    <link rel="stylesheet" crossorigin href="/assets/styles-OaacLi4A.css">
   </head>
   <body class="bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
     <header class="border-b border-slate-200 dark:border-slate-800">
@@ -50,9 +51,26 @@
             <img id="cutout-image" alt="ภาพที่ตัดพื้นหลังแล้ว" class="rounded-lg border border-slate-200 dark:border-slate-800" />
           </figure>
         </div>
-        <p class="text-sm text-slate-500">
-          ขั้นตอนการออกแบบการ์ดและพิมพ์มาร์กเกอร์จะเปิดในเฟสถัดไป (Phase 2)
-        </p>
+      <section class="flex flex-col gap-3 rounded-xl border border-slate-200 p-4 dark:border-slate-800">
+        <h2 class="font-semibold">3. ออกแบบการ์ด</h2>
+        <label class="flex flex-col gap-1 text-sm">
+          <span>ชื่อตัวละคร</span>
+          <input
+            id="character-name"
+            type="text"
+            maxlength="40"
+            placeholder="เช่น มังกรน้อย"
+            class="rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-transparent"
+          />
+        </label>
+        <button
+          id="create-card"
+          class="w-fit rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+          disabled
+        >
+          สร้างการ์ดพร้อมมาร์กเกอร์
+        </button>
+        <p id="card-status" class="text-sm text-slate-600 dark:text-slate-300"></p>
       </section>
     </main>
 

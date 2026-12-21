@@ -1,0 +1,1 @@
+var e=`draw-to-life:owner:`;function t(t){return window.localStorage.getItem(`${e}${t}`)}function n(t,n){window.localStorage.setItem(`${e}${t}`,n)}export{n,t};

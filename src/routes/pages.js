@@ -9,6 +9,12 @@ export const PAGES = Object.freeze({
   '/play': 'play.html',
 });
 
+// Pages whose path carries an id are served from the same document; the client
+// reads the id from the URL.
+export const PARAMETERISED_PAGES = Object.freeze({
+  '/cards/:cardId': 'cards.html',
+});
+
 // Vite emits content-hashed file names under /assets, so they can be cached
 // indefinitely. The HTML documents themselves reference those hashes and are
 // therefore revalidated on every request.
@@ -33,6 +39,18 @@ export function createPagesRouter({ buildDir = PUBLIC_BUILD_DIR } = {}) {
   );
 
   for (const [route, file] of Object.entries(PAGES)) {
+    router.get(route, (req, res) => {
+      const filePath = path.join(buildDir, file);
+      if (!existsSync(filePath)) {
+        res.status(503).type('html').send(BUILD_MISSING_PAGE);
+        return;
+      }
+      res.set('Cache-Control', 'no-cache');
+      res.sendFile(filePath);
+    });
+  }
+
+  for (const [route, file] of Object.entries(PARAMETERISED_PAGES)) {
     router.get(route, (req, res) => {
       const filePath = path.join(buildDir, file);
       if (!existsSync(filePath)) {

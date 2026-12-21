@@ -1,10 +1,14 @@
 import { fetchImageObjectUrl, getJson, ownerHeaders, setText } from './shared/api.js';
+import { storeOwnerToken } from './shared/owner-token.js';
 
 const inputElement = document.querySelector('#drawing-input');
 const fileNameElement = document.querySelector('#file-name');
 const statusElement = document.querySelector('#status');
 const errorElement = document.querySelector('#error');
 const removeBackgroundButton = document.querySelector('#remove-background');
+const createCardButton = document.querySelector('#create-card');
+const nameInput = document.querySelector('#character-name');
+const cardStatusElement = document.querySelector('#card-status');
 const originalImage = document.querySelector('#original-image');
 const cutoutImage = document.querySelector('#cutout-image');
 
@@ -24,6 +28,7 @@ async function uploadDrawing(file) {
   showError('');
   showStatus('กำลังอัปโหลด…');
   removeBackgroundButton.disabled = true;
+  createCardButton.disabled = true;
 
   const form = new FormData();
   form.append('drawing', file);
@@ -77,11 +82,35 @@ async function removeBackground() {
       session.ownerToken,
     );
     showStatus('ตัดพื้นหลังเสร็จแล้ว');
+    createCardButton.disabled = false;
   } catch (error) {
     showStatus('');
     showError(error.message);
   } finally {
     removeBackgroundButton.disabled = false;
+  }
+}
+
+async function createCard() {
+  if (!session) return;
+  showError('');
+  setText(cardStatusElement, 'กำลังสร้างการ์ดและมาร์กเกอร์…');
+  createCardButton.disabled = true;
+
+  try {
+    const card = await getJson(`/api/characters/${session.characterId}/cards`, {
+      method: 'POST',
+      headers: { ...ownerHeaders(session.ownerToken), 'content-type': 'application/json' },
+      body: JSON.stringify({ displayName: nameInput?.value ?? '' }),
+    });
+
+    storeOwnerToken(card.cardId, session.ownerToken);
+    setText(cardStatusElement, `สร้างการ์ดแล้ว (มาร์กเกอร์หมายเลข ${card.markerId})`);
+    window.location.href = `/cards/${card.cardId}`;
+  } catch (error) {
+    setText(cardStatusElement, '');
+    showError(error.message);
+    createCardButton.disabled = false;
   }
 }
 
@@ -94,4 +123,8 @@ inputElement?.addEventListener('change', () => {
 
 removeBackgroundButton?.addEventListener('click', () => {
   void removeBackground();
+});
+
+createCardButton?.addEventListener('click', () => {
+  void createCard();
 });

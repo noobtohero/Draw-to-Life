@@ -3,8 +3,10 @@ import express from 'express';
 import multer from 'multer';
 import { UPLOAD_MAX_BYTES } from '../config.js';
 import { getAsset, insertAsset } from '../domain/assets.js';
+import { getCard, listCardsForCharacter } from '../domain/cards.js';
 import {
   CHARACTER_STATUS,
+  CHARACTER_VISIBILITY,
   createCharacter,
   getCharacter,
   updateCharacter,
@@ -18,6 +20,8 @@ import {
   createOwnerToken,
   hashOwnerToken,
 } from '../services/assets.js';
+import { createCardForCharacter } from '../services/card-service.js';
+import { resolvePlayUrl } from '../services/public-url.js';
 import { encodePng } from '../services/background-removal.js';
 import { writeAssetFile } from '../services/storage.js';
 import { normalizeUploadedImage } from '../services/upload.js';
@@ -216,6 +220,110 @@ export function createCreatorRouter({ db, jobRunner, uploadRateLimiter }) {
       }
 
       res.set('Cache-Control', 'private, max-age=0, no-store');
+      res.type(asset.mime).sendFile(assetAbsolutePath(asset.storage_key));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post('/api/characters/:id/cards', async (req, res, next) => {
+    try {
+      const token = requireOwnerToken(req);
+      const character = getCharacter(db, req.params.id);
+      assertOwner(character, token);
+
+      const displayName = typeof req.body?.displayName === 'string' ? req.body.displayName.trim() : '';
+      const card = await createCardForCharacter({
+        db,
+        character,
+        displayName: displayName || undefined,
+        playUrl: resolvePlayUrl(req),
+      });
+
+      res.status(201).json({
+        cardId: card.id,
+        markerId: card.marker_id,
+        markerDictionary: card.marker_dictionary,
+        markerSizeMm: card.marker_size_mm,
+        status: card.status,
+        printUrl: `/api/cards/${card.id}/print.png`,
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get('/api/characters/:id/cards', (req, res, next) => {
+    try {
+      const token = requireOwnerToken(req);
+      const character = getCharacter(db, req.params.id);
+      assertOwner(character, token);
+
+      const cards = listCardsForCharacter(db, character.id).map((card) => ({
+        id: card.id,
+        markerId: card.marker_id,
+        markerDictionary: card.marker_dictionary,
+        status: card.status,
+        printUrl: `/api/cards/${card.id}/print.png`,
+      }));
+      res.json({ cards });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get('/api/cards/:cardId', (req, res, next) => {
+    try {
+      const card = getCard(db, req.params.cardId);
+      if (!card) {
+        throw new HttpError(404, 'card_not_found', 'The card does not exist.');
+      }
+
+      const character = getCharacter(db, card.character_id);
+      const isPublic = character?.visibility === CHARACTER_VISIBILITY.published;
+      if (!isPublic) {
+        const token = requireOwnerToken(req);
+        assertOwner(character, token);
+      }
+
+      res.json({
+        id: card.id,
+        characterId: card.character_id,
+        status: card.status,
+        markerId: card.marker_id,
+        markerDictionary: card.marker_dictionary,
+        markerSizeMm: card.marker_size_mm,
+        displayName: character?.display_name ?? null,
+        printUrl: `/api/cards/${card.id}/print.png`,
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get('/api/cards/:cardId/print.png', (req, res, next) => {
+    try {
+      const card = getCard(db, req.params.cardId);
+      if (!card) {
+        throw new HttpError(404, 'card_not_found', 'The card does not exist.');
+      }
+
+      const character = getCharacter(db, card.character_id);
+      const isPublic = character?.visibility === CHARACTER_VISIBILITY.published;
+      if (!isPublic) {
+        const token = requireOwnerToken(req);
+        assertOwner(character, token);
+      }
+
+      if (!card.print_asset_id) {
+        throw new HttpError(404, 'card_not_ready', 'The card image is not ready yet.');
+      }
+      const asset = getAsset(db, card.print_asset_id);
+      if (!asset) {
+        throw new HttpError(404, 'card_not_found', 'The card image is not available.');
+      }
+
+      res.set('Cache-Control', isPublic ? 'public, max-age=300' : 'private, no-store');
       res.type(asset.mime).sendFile(assetAbsolutePath(asset.storage_key));
     } catch (error) {
       next(error);
