@@ -8,6 +8,7 @@ const MIGRATIONS_DIR = path.dirname(fileURLToPath(import.meta.url));
 // `schema_migrations`, so restarting the server never re-applies them.
 export const MIGRATIONS = Object.freeze([
   { version: 1, file: 'schema.sql' },
+  { version: 2, file: 'schema-reports.sql' },
 ]);
 
 export function applyMigrations(db, migrations = MIGRATIONS) {

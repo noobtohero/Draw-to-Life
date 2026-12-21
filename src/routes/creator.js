@@ -10,6 +10,7 @@ import {
   createCharacter,
   getCharacter,
   publishCharacter,
+  softDeleteCharacter,
   updateCharacter,
 } from '../domain/characters.js';
 import { JOB_TYPE, createJob, getJob } from '../domain/jobs.js';
@@ -115,14 +116,23 @@ export function createCreatorRouter({ db, jobRunner, uploadRateLimiter }) {
 
   router.get('/api/characters/:id', (req, res, next) => {
     try {
-      const token = requireOwnerToken(req);
       const character = getCharacter(db, req.params.id);
-      assertOwner(character, token);
+      if (!character) {
+        throw new HttpError(404, 'character_not_found', 'The character does not exist.');
+      }
+
+      const isPublic = character.visibility === CHARACTER_VISIBILITY.published;
+      if (!isPublic) {
+        const token = requireOwnerToken(req);
+        assertOwner(character, token);
+      }
 
       res.json({
         id: character.id,
         status: character.status,
+        visibility: character.visibility,
         displayName: character.display_name,
+        publishedAt: character.published_at,
         hasCutout: Boolean(character.cutout_asset_id),
         images: {
           original: `/api/characters/${character.id}/image/original`,
@@ -134,6 +144,19 @@ export function createCreatorRouter({ db, jobRunner, uploadRateLimiter }) {
             : null,
         },
       });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.delete('/api/characters/:id', (req, res, next) => {
+    try {
+      const token = requireOwnerToken(req);
+      const character = getCharacter(db, req.params.id);
+      assertOwner(character, token);
+
+      const deleted = softDeleteCharacter(db, character.id, new Date().toISOString());
+      res.json({ id: deleted.id, status: deleted.status, deletedAt: deleted.deleted_at });
     } catch (error) {
       next(error);
     }
@@ -252,6 +275,7 @@ export function createCreatorRouter({ db, jobRunner, uploadRateLimiter }) {
 
       res.status(201).json({
         cardId: card.id,
+        characterId: card.character_id,
         markerId: card.marker_id,
         markerDictionary: card.marker_dictionary,
         markerSizeMm: card.marker_size_mm,

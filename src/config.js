@@ -63,6 +63,21 @@ export const UPLOAD_MIN_DIMENSION = readInt('UPLOAD_MIN_DIMENSION', 32, { min: 1
 export const UPLOAD_RATE_LIMIT_WINDOW_MS = readInt('UPLOAD_RATE_LIMIT_WINDOW_MS', 10 * 60 * 1000, { min: 1000 });
 export const UPLOAD_RATE_LIMIT_MAX = readInt('UPLOAD_RATE_LIMIT_MAX', 12, { min: 1 });
 
+// --- Public endpoints ---------------------------------------------------------
+// The player and the feed are open to everyone, so they get their own limits
+// to keep a single client from flooding the server.
+export const LOOKUP_RATE_LIMIT_WINDOW_MS = readInt('LOOKUP_RATE_LIMIT_WINDOW_MS', 60 * 1000, { min: 1000 });
+export const LOOKUP_RATE_LIMIT_MAX = readInt('LOOKUP_RATE_LIMIT_MAX', 120, { min: 1 });
+export const REPORT_RATE_LIMIT_WINDOW_MS = readInt('REPORT_RATE_LIMIT_WINDOW_MS', 60 * 60 * 1000, { min: 1000 });
+export const REPORT_RATE_LIMIT_MAX = readInt('REPORT_RATE_LIMIT_MAX', 5, { min: 1 });
+
+// Token for the moderation endpoints. Without it the moderation API stays
+// closed, so a misconfigured deployment cannot expose the report list.
+export const ADMIN_TOKEN = readString('ADMIN_TOKEN', '');
+
+// Reasons a published character can be reported for.
+export const REPORT_REASONS = Object.freeze(['wrong-content', 'personal-data', 'offensive', 'other']);
+
 // --- Processing modes ---------------------------------------------------------
 export const BACKGROUND_REMOVAL_MODES = Object.freeze(['heuristic', 'auto', 'ml']);
 export const BACKGROUND_REMOVAL_MODE = readEnum(

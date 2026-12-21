@@ -25,6 +25,7 @@ let detectionContext = null;
 let frameWidth = 0;
 let frameHeight = 0;
 let running = false;
+let paused = false;
 let animationFrameId = null;
 let lastFrameTime = 0;
 let lastDetectTime = 0;
@@ -88,7 +89,14 @@ function syncActors() {
     }
   }
 
-  for (const [markerId, marker] of trackedMarkers) {
+  // Only the best tracked markers become characters, so a phone with little
+  // memory does not have to render more than the configured maximum.
+  const allowedMarkers = [...trackedMarkers.values()]
+    .sort((first, second) => first.pose.error - second.pose.error)
+    .slice(0, config.maxActiveCharacters);
+
+  for (const marker of allowedMarkers) {
+    const markerId = marker.id;
     const card = cardCache.get(markerId);
     if (!card) continue;
 
@@ -131,6 +139,13 @@ function updateTracking(markers, now) {
 
 function processFrame(now) {
   if (!running) return;
+
+  // The browser already stops the animation frames of a hidden tab; the flag
+  // makes sure no work happens between the last frame and the pause.
+  if (paused) {
+    animationFrameId = requestAnimationFrame(processFrame);
+    return;
+  }
 
   const deltaSeconds = lastFrameTime ? Math.min((now - lastFrameTime) / 1000, 0.1) : 0;
   lastFrameTime = now;
@@ -273,4 +288,13 @@ resetButton?.addEventListener('click', () => {
 
 window.addEventListener('pagehide', () => {
   stopCamera();
+});
+
+// A hidden tab does not need the camera frames; the loop is paused so the
+// phone can save battery, and it continues as soon as the page is visible.
+document.addEventListener('visibilitychange', () => {
+  paused = document.visibilityState !== 'visible';
+  if (!paused) {
+    lastFrameTime = 0;
+  }
 });

@@ -18,6 +18,7 @@ export default defineConfig({
         create: path.join(PROJECT_ROOT, 'web', 'create.html'),
         play: path.join(PROJECT_ROOT, 'web', 'play.html'),
         cards: path.join(PROJECT_ROOT, 'web', 'cards.html'),
+        characters: path.join(PROJECT_ROOT, 'web', 'characters.html'),
       },
     },
   },

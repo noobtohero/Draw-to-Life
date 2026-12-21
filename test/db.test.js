@@ -21,7 +21,7 @@ function seedCharacter(db) {
 test('migrations create the schema and can be applied repeatedly', () => {
   const db = openDatabase(IN_MEMORY_DATABASE);
 
-  assert.deepEqual(applyMigrations(db), [1]);
+  assert.deepEqual(applyMigrations(db), [1, 2]);
   assert.deepEqual(applyMigrations(db), []);
 
   const tables = db

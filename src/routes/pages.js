@@ -13,6 +13,7 @@ export const PAGES = Object.freeze({
 // reads the id from the URL.
 export const PARAMETERISED_PAGES = Object.freeze({
   '/cards/:cardId': 'cards.html',
+  '/characters/:characterId': 'characters.html',
 });
 
 // Vite emits content-hashed file names under /assets, so they can be cached

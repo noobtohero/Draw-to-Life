@@ -5,10 +5,10 @@
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>การ์ดของคุณ — Draw to Life</title>
-    <script type="module" crossorigin src="/assets/cards-CVEa8WpW.js"></script>
-    <link rel="modulepreload" crossorigin href="/assets/api-D8D8SFYW.js">
+    <script type="module" crossorigin src="/assets/cards-CJbigdIv.js"></script>
+    <link rel="modulepreload" crossorigin href="/assets/api-BStroBfE.js">
     <link rel="modulepreload" crossorigin href="/assets/owner-token-Caqme_P2.js">
-    <link rel="stylesheet" crossorigin href="/assets/api-YJcI8oB2.css">
+    <link rel="stylesheet" crossorigin href="/assets/api-ZU7ztuYy.css">
   </head>
   <body class="bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
     <header class="border-b border-slate-200 dark:border-slate-800">
@@ -52,6 +52,22 @@
       <p class="text-sm text-slate-500">
         พิมพ์การ์ดที่ 100% (ไม่หดขนาด) แล้ววางบนโต๊ะ เปิดหน้า "เล่น AR" บนโทรศัพท์เพื่อเรียกตัวละครออกมา
       </p>
+
+      <section class="flex flex-col gap-3 rounded-xl border border-slate-200 p-4 dark:border-slate-800">
+        <h2 class="font-semibold">เผยแพร่ตัวละคร</h2>
+        <p class="text-sm text-slate-500">
+          ตัวละครจะยังเป็นแบบส่วนตัวอยู่จนกว่าคุณจะกด "เผยแพร่" — หลังจากนั้นตัวละครจะปรากฏบนหน้าแรก
+          และผู้อื่นจะเห็นภาพตัวละคร (ไม่เห็นภาพต้นฉบับของเด็ก)
+        </p>
+        <button
+          id="publish"
+          class="w-fit rounded-lg bg-emerald-600 px-4 py-2 font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
+          disabled
+        >
+          เผยแพร่ตัวละคร
+        </button>
+        <p id="publish-status" class="text-sm text-slate-600 dark:text-slate-300"></p>
+      </section>
     </main>
 
   </body>

@@ -8,25 +8,40 @@ function renderCharacters(characters) {
   feedElement.replaceChildren();
 
   if (!characters.length) {
-    setText(statusElement, 'ยังไม่มีตัวละครที่เผยแพร่');
+    setText(statusElement, 'ยังไม่มีตัวละครที่เผยแพร่ — เป็นคนแรกที่สร้าง!');
     return;
   }
 
   setText(statusElement, `แสดง ${characters.length} ตัวละครล่าสุด`);
   for (const character of characters) {
     const item = document.createElement('li');
-    item.className = 'rounded-xl border border-slate-200 p-3 dark:border-slate-800';
+    item.className = 'flex flex-col gap-2 rounded-xl border border-slate-200 p-3 dark:border-slate-800';
 
-    const name = document.createElement('a');
-    name.className = 'font-medium underline-offset-4 hover:underline';
-    name.href = `/characters/${character.id}`;
+    const link = document.createElement('a');
+    link.className = 'flex flex-col gap-2';
+    link.href = `/characters/${character.id}`;
+
+    if (character.imageUrl) {
+      const image = document.createElement('img');
+      image.src = character.imageUrl;
+      image.alt = character.displayName ?? 'ตัวละคร';
+      image.loading = 'lazy';
+      image.className = 'aspect-square w-full rounded-lg bg-white object-contain';
+      link.append(image);
+    }
+
+    const name = document.createElement('span');
+    name.className = 'text-sm font-medium';
     name.textContent = character.displayName ?? 'ไม่ระบุชื่อ';
 
-    const publishedAt = document.createElement('p');
+    const publishedAt = document.createElement('span');
     publishedAt.className = 'text-xs text-slate-500';
-    publishedAt.textContent = character.publishedAt ?? '';
+    publishedAt.textContent = character.publishedAt
+      ? new Date(character.publishedAt).toLocaleDateString('th-TH')
+      : '';
 
-    item.append(name, publishedAt);
+    link.append(name, publishedAt);
+    item.append(link);
     feedElement.append(item);
   }
 }
@@ -41,10 +56,10 @@ async function loadFeed() {
   }
 
   try {
-    const characters = await getJson(`/api/characters/recent?limit=${limit}`);
+    const { characters } = await getJson(`/api/characters/recent?limit=${limit}`);
     renderCharacters(characters);
-  } catch {
-    setText(statusElement, 'ฟีดตัวละครยังไม่พร้อมใช้งาน (มาใน Phase 6)');
+  } catch (error) {
+    setText(statusElement, `โหลดฟีดไม่สำเร็จ: ${error.message}`);
   }
 }
 
