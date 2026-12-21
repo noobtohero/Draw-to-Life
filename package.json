@@ -1,8 +1,8 @@
 {
   "name": "draw-to-life",
-  "version": "0.2.0",
+  "version": "0.1.0",
   "private": true,
-  "description": "Create collectible AR cards from drawings and play them with a marker-based WebAR player.",
+  "description": "WebAR prototype: a drawing anchored to a printed card, with idle and jump animations.",
   "type": "module",
   "main": "server.cjs",
   "engines": {
@@ -11,22 +11,33 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "dev:client": "vite",
-    "build": "vite build",
+    "dev:https": "node scripts/dev-https.mjs",
+    "make-marker": "node scripts/make-marker.mjs",
+    "make-sample-drawing": "node scripts/make-sample-drawing.mjs",
+    "compile-target": "node scripts/compile-target.mjs",
+    "prepare-character": "node scripts/prepare-character.mjs",
+    "make-card": "node scripts/make-card.mjs",
+    "fetch-bg-model": "node scripts/fetch-bg-model.mjs",
     "test": "node --test"
   },
   "dependencies": {
+    "@huggingface/transformers": "4.3.2",
+    "@msgpack/msgpack": "^2.8.0",
     "compression": "^1.8.2",
-    "dotenv": "^18.0.10",
-    "express": "^5.3.0",
-    "js-aruco2": "^2.0.0",
+    "dotenv": "^16.4.7",
+    "express": "^5.1.0",
+    "mind-ar": "1.2.5",
     "multer": "^2.5.0",
-    "sharp": "^0.35.6"
+    "qrcode": "^1.5.4",
+    "sharp": "^0.35.6",
+    "three": "0.152.2"
   },
   "devDependencies": {
-    "@tailwindcss/vite": "^4.3.5",
-    "tailwindcss": "^4.3.5",
-    "three": "^0.188.0",
-    "vite": "^8.4.5"
+    "canvas": "^3.2.5",
+    "jsqr": "^1.4.0",
+    "selfsigned": "^5.5.0"
+  },
+  "overrides": {
+    "canvas": "$canvas"
   }
 }
