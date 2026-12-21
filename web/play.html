@@ -2,6 +2,7 @@
 <html lang="th">
   <head>
     <meta charset="utf-8" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>เล่น AR — Draw to Life</title>
     <link rel="stylesheet" href="/src/styles.css" />
@@ -17,24 +18,47 @@
       </nav>
     </header>
 
-    <main class="mx-auto flex max-w-3xl flex-col gap-6 p-6">
+    <main class="mx-auto flex max-w-3xl flex-col gap-4 p-4">
       <h1 class="text-2xl font-bold">เล่น AR</h1>
-      <section class="flex flex-col gap-3 rounded-xl border border-slate-800 p-4">
-        <h2 class="font-semibold">กล้องและการตรวจมาร์กเกอร์</h2>
-        <p class="text-sm text-slate-400">
-          ตัวเล่นจะเปิดกล้องเมื่อกดปุ่ม แล้วตรวจมาร์กเกอร์ ArUco บนการ์ดที่วางบนโต๊ะ
-          ฟีเจอร์นี้จะเปิดในเฟสถัดไป (Phase 3–5)
-        </p>
+
+      <div class="relative overflow-hidden rounded-2xl bg-black">
+        <video
+          id="camera"
+          playsinline
+          muted
+          class="block w-full"
+          style="aspect-ratio: 4 / 3; object-fit: cover"
+        ></video>
+        <canvas
+          id="overlay"
+          class="pointer-events-none absolute inset-0 h-full w-full"
+        ></canvas>
+      </div>
+
+      <div class="flex flex-wrap gap-3">
         <button
           id="start-camera"
-          class="w-fit rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
-          disabled
+          class="rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
         >
           เริ่มกล้อง
         </button>
-      </section>
+        <button
+          id="reset"
+          class="rounded-lg border border-slate-700 px-4 py-2 font-medium hover:bg-slate-800"
+        >
+          เริ่มต้นใหม่
+        </button>
+      </div>
+
+      <p id="status" class="text-sm text-slate-400"></p>
+      <p id="error" class="text-sm text-red-400"></p>
+
+      <p class="text-sm text-slate-500">
+        วางการ์ดที่พิมพ์ไว้บนโต๊ะ แล้วชี้กล้องไปที่มาร์กเกอร์สี่เหลี่ยมสีดำขอบขาว
+        เมื่อเห็นการ์ดสองใบ ตัวละครจะเดินมาทักทายกัน
+      </p>
     </main>
 
-    <script type="module" src="/src/play.js"></script>
+    <script type="module" src="/src/play/main.js"></script>
   </body>
 </html>

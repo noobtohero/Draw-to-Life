@@ -8,6 +8,7 @@ import { createRateLimiter } from './middleware/rate-limit.js';
 import { createApiRouter } from './routes/api.js';
 import { createCreatorRouter } from './routes/creator.js';
 import { createPagesRouter } from './routes/pages.js';
+import { createPlayRouter } from './routes/play.js';
 import { prepareCharacterCutout } from './services/character-preparation.js';
 import { createJobQueue } from './services/job-queue.js';
 import { createJobRunner } from './services/job-runner.js';
@@ -72,6 +73,7 @@ export function createApp({ db, buildDir, jobRunner, uploadRateLimiter } = {}) {
   app.use(createApiRouter({ db }));
 
   if (db) {
+    app.use(createPlayRouter({ db }));
     app.use(createCreatorRouter({ db, jobRunner, uploadRateLimiter }));
   } else {
     // The pages stay reachable, but every data route explains that the

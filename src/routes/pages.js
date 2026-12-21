@@ -30,6 +30,16 @@ const BUILD_MISSING_PAGE = `<!doctype html>
 export function createPagesRouter({ buildDir = PUBLIC_BUILD_DIR } = {}) {
   const router = express.Router();
 
+  router.get('/favicon.svg', (req, res) => {
+    const filePath = path.join(buildDir, 'favicon.svg');
+    if (!existsSync(filePath)) {
+      res.status(404).end();
+      return;
+    }
+    res.set('Cache-Control', 'public, max-age=86400');
+    res.type('image/svg+xml').sendFile(filePath);
+  });
+
   router.use(
     '/assets',
     express.static(path.join(buildDir, 'assets'), {

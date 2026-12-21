@@ -44,6 +44,31 @@ export function updateCard(db, id, fields) {
 }
 
 /**
+ * Finds published cards by their marker ids.
+ *
+ * The player looks cards up while scanning, so only published characters are
+ * returned; drafts, private and deleted ones stay invisible.
+ */
+export function findPublishedCardsByMarkerIds(db, { dictionary, markerIds }) {
+  if (markerIds.length === 0) return [];
+
+  const placeholders = markerIds.map(() => '?').join(', ');
+  return db
+    .prepare(
+      `SELECT cards.id, cards.character_id, cards.marker_id, cards.marker_dictionary,
+              cards.marker_size_mm, characters.display_name
+       FROM cards
+       JOIN characters ON characters.id = cards.character_id
+       WHERE cards.marker_dictionary = ?
+         AND cards.marker_id IN (${placeholders})
+         AND characters.visibility = 'published'
+         AND characters.status = 'published'
+         AND characters.deleted_at IS NULL`,
+    )
+    .all(dictionary, ...markerIds);
+}
+
+/**
  * Reserves the lowest unused marker id of a dictionary.
  *
  * Marker ids are a finite resource, so the caller gets an explicit error once

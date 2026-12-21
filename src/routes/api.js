@@ -30,6 +30,7 @@ export function createApiRouter({ db }) {
       status: database === 'ok' ? 'ok' : 'degraded',
       app: APP_NAME,
       database,
+      nodeVersion: process.version,
       uptimeSeconds: Math.round(process.uptime()),
     });
   });

@@ -9,6 +9,7 @@ import {
   CHARACTER_VISIBILITY,
   createCharacter,
   getCharacter,
+  publishCharacter,
   updateCharacter,
 } from '../domain/characters.js';
 import { JOB_TYPE, createJob, getJob } from '../domain/jobs.js';
@@ -195,13 +196,22 @@ export function createCreatorRouter({ db, jobRunner, uploadRateLimiter }) {
 
   router.get('/api/characters/:id/image/:purpose', (req, res, next) => {
     try {
-      const token = requireOwnerToken(req);
-      const character = getCharacter(db, req.params.id);
-      assertOwner(character, token);
-
       const purpose = req.params.purpose;
       if (!IMAGE_PURPOSES.includes(purpose)) {
         throw new HttpError(404, 'unknown_image', 'Unknown image type.');
+      }
+
+      const character = getCharacter(db, req.params.id);
+      if (!character) {
+        throw new HttpError(404, 'character_not_found', 'The character does not exist.');
+      }
+
+      // The original photo stays private; only derived images of a published
+      // character are public.
+      const isPublic = character.visibility === CHARACTER_VISIBILITY.published;
+      if (!isPublic || purpose === 'original') {
+        const token = requireOwnerToken(req);
+        assertOwner(character, token);
       }
 
       const assetId =
@@ -219,7 +229,7 @@ export function createCreatorRouter({ db, jobRunner, uploadRateLimiter }) {
         throw new HttpError(404, 'image_not_found', 'This image is not available.');
       }
 
-      res.set('Cache-Control', 'private, max-age=0, no-store');
+      res.set('Cache-Control', isPublic ? 'public, max-age=300' : 'private, max-age=0, no-store');
       res.type(asset.mime).sendFile(assetAbsolutePath(asset.storage_key));
     } catch (error) {
       next(error);
@@ -247,6 +257,29 @@ export function createCreatorRouter({ db, jobRunner, uploadRateLimiter }) {
         markerSizeMm: card.marker_size_mm,
         status: card.status,
         printUrl: `/api/cards/${card.id}/print.png`,
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post('/api/characters/:id/publish', (req, res, next) => {
+    try {
+      const token = requireOwnerToken(req);
+      const character = getCharacter(db, req.params.id);
+      assertOwner(character, token);
+
+      if (!character.cutout_asset_id) {
+        throw new HttpError(409, 'cutout_not_ready', 'The character is not ready to be published yet.');
+      }
+
+      const now = new Date().toISOString();
+      const published = publishCharacter(db, character.id, now);
+      res.json({
+        id: published.id,
+        status: published.status,
+        visibility: published.visibility,
+        publishedAt: published.published_at,
       });
     } catch (error) {
       next(error);
