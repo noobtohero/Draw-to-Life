@@ -19,6 +19,20 @@ export function errorHandler(error, req, res, next) {
     next(error);
     return;
   }
+
+  // Multer rejects uploads that break the configured limits; those are client
+  // errors, not server failures.
+  if (error?.name === 'MulterError') {
+    const tooLarge = error.code === 'LIMIT_FILE_SIZE';
+    res.status(tooLarge ? 413 : 400).json({
+      error: {
+        code: tooLarge ? 'upload_too_large' : 'upload_rejected',
+        message: tooLarge ? 'The uploaded file is too large.' : 'The upload could not be accepted.',
+      },
+    });
+    return;
+  }
+
   const status = Number.isInteger(error?.status) ? error.status : 500;
   if (status >= 500) {
     console.error(`Request failed: ${req.method} ${req.originalUrl}`, error);

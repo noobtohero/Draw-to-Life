@@ -1,34 +1,33 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import compression from 'compression';
-import express from 'express';
 import { APP_NAME, DATABASE_PATH, HOST, PORT } from './src/config.js';
 import { applyMigrations } from './src/db/migrate.js';
 import { openDatabase } from './src/db/sqlite.js';
-import { errorHandler, notFoundHandler } from './src/middleware/error.js';
-import { createApiRouter } from './src/routes/api.js';
-import { createPagesRouter } from './src/routes/pages.js';
+import { createApp, createServices } from './src/app.js';
 
-export function createApp({ db, buildDir } = {}) {
-  const app = express();
-  app.disable('x-powered-by');
-  app.use(compression());
-  app.use(express.json({ limit: '1mb' }));
-  app.use(createApiRouter({ db }));
-  app.use(createPagesRouter(buildDir ? { buildDir } : {}));
-  app.use(notFoundHandler);
-  app.use(errorHandler);
-  return app;
-}
+export { createApp, createServices };
 
 export function startServer({ port = PORT, host = HOST } = {}) {
   const db = openDatabase(DATABASE_PATH);
   applyMigrations(db);
-  const app = createApp({ db });
+
+  const services = createServices({ db });
+  const recovered = services.jobRunner.recoverInterruptedJobs();
+  if (recovered > 0) {
+    console.log(`Re-queued ${recovered} interrupted job(s)`);
+  }
+
+  const app = createApp({
+    db,
+    jobRunner: services.jobRunner,
+    uploadRateLimiter: services.uploadRateLimiter,
+  });
+
   const server = app.listen(port, host, () => {
     console.log(`${APP_NAME} listening on http://${host}:${port}`);
   });
-  return { app, server, db };
+
+  return { app, server, db, services };
 }
 
 // Only start a listener when this module is the process entry point, so tests

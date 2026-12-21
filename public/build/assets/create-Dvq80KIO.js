@@ -1,1 +1,0 @@
-import"./styles-Snl5nlwJ.js";var e=document.querySelector(`#drawing-input`),t=document.querySelector(`#file-name`);e?.addEventListener(`change`,()=>{let n=e.files?.[0];t.textContent=n?n.name:`ยังไม่ได้เลือกไฟล์`});

@@ -4,9 +4,10 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>สร้างการ์ด — Draw to Life</title>
-    <script type="module" crossorigin src="/assets/create-Dvq80KIO.js"></script>
-    <link rel="modulepreload" crossorigin href="/assets/styles-Snl5nlwJ.js">
-    <link rel="stylesheet" crossorigin href="/assets/styles-D2MFsur8.css">
+    <script type="module" crossorigin src="/assets/create-9QP2xIL0.js"></script>
+    <link rel="modulepreload" crossorigin href="/assets/styles-Bzg3MxyJ.js">
+    <link rel="modulepreload" crossorigin href="/assets/api-15bcyI_S.js">
+    <link rel="stylesheet" crossorigin href="/assets/styles-BZqGy-N4.css">
   </head>
   <body class="bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
     <header class="border-b border-slate-200 dark:border-slate-800">
@@ -26,8 +27,31 @@
         <h2 class="font-semibold">1. เลือกภาพวาด</h2>
         <input id="drawing-input" type="file" accept="image/png,image/jpeg" class="file-input" />
         <p id="file-name" class="text-sm text-slate-500">ยังไม่ได้เลือกไฟล์</p>
+        <p id="status" class="text-sm text-slate-600 dark:text-slate-300"></p>
+        <p id="error" class="text-sm text-red-600"></p>
+      </section>
+
+      <section class="flex flex-col gap-3 rounded-xl border border-slate-200 p-4 dark:border-slate-800">
+        <h2 class="font-semibold">2. ตัดพื้นหลัง</h2>
+        <button
+          id="remove-background"
+          class="w-fit rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+          disabled
+        >
+          ตัดพื้นหลัง
+        </button>
+        <div class="grid gap-4 sm:grid-cols-2">
+          <figure class="flex flex-col gap-2">
+            <figcaption class="text-sm text-slate-500">ภาพเดิม</figcaption>
+            <img id="original-image" alt="ภาพเดิม" class="rounded-lg border border-slate-200 dark:border-slate-800" />
+          </figure>
+          <figure class="flex flex-col gap-2">
+            <figcaption class="text-sm text-slate-500">ตัดพื้นหลังแล้ว</figcaption>
+            <img id="cutout-image" alt="ภาพที่ตัดพื้นหลังแล้ว" class="rounded-lg border border-slate-200 dark:border-slate-800" />
+          </figure>
+        </div>
         <p class="text-sm text-slate-500">
-          ขั้นตอนการอัปโหลด ตัดพื้นหลัง และออกแบบการ์ดจะเปิดในเฟสถัดไป (Phase 1–2)
+          ขั้นตอนการออกแบบการ์ดและพิมพ์มาร์กเกอร์จะเปิดในเฟสถัดไป (Phase 2)
         </p>
       </section>
     </main>

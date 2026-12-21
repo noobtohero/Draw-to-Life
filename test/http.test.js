@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { createApp } from '../server.js';
+import { createApp, createServices } from '../src/app.js';
 import { applyMigrations } from '../src/db/migrate.js';
 import { IN_MEMORY_DATABASE, openDatabase } from '../src/db/sqlite.js';
 
@@ -10,7 +10,13 @@ const MISSING_BUILD_DIR = 'test/fixtures/does-not-exist';
 async function withServer(run) {
   const db = openDatabase(IN_MEMORY_DATABASE);
   applyMigrations(db);
-  const app = createApp({ db, buildDir: MISSING_BUILD_DIR });
+  const services = createServices({ db });
+  const app = createApp({
+    db,
+    jobRunner: services.jobRunner,
+    uploadRateLimiter: services.uploadRateLimiter,
+    buildDir: MISSING_BUILD_DIR,
+  });
   const server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const { port } = server.address();
