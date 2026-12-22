@@ -5,8 +5,13 @@ import {
   AR_MAX_ACTIVE_CHARACTERS,
   AR_DETECT_FRAME_WIDTH,
   AR_DETECT_MAX_FPS,
+  SIMULATED_PLAYER_ENABLED,
 } from '../config.js';
+import { getAsset } from '../domain/assets.js';
 import { findPublishedCardsByMarkerIds } from '../domain/cards.js';
+import { HttpError } from '../middleware/error.js';
+import { assetAbsolutePath } from '../services/assets.js';
+import { ensureSimulatedCards, SIMULATED_SLOT_COUNT } from '../services/simulation.js';
 
 export const MAX_LOOKUP_MARKER_IDS = 16;
 
@@ -26,6 +31,7 @@ export function createPlayRouter({ db }) {
       maxActiveCharacters: AR_MAX_ACTIVE_CHARACTERS,
       detectFrameWidth: AR_DETECT_FRAME_WIDTH,
       detectMaxFps: AR_DETECT_MAX_FPS,
+      simulatedPlayerEnabled: SIMULATED_PLAYER_ENABLED,
     });
   });
 
@@ -65,6 +71,33 @@ export function createPlayRouter({ db }) {
       }));
 
       res.json({ cards });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // The simulated player replaces the camera with generated card images. It is
+  // only available when the feature is explicitly enabled.
+  router.get('/api/play/simulated-cards/:slot', async (req, res, next) => {
+    try {
+      if (!SIMULATED_PLAYER_ENABLED) {
+        throw new HttpError(404, 'simulation_disabled', 'The simulated player is not enabled.');
+      }
+
+      const slot = Number.parseInt(req.params.slot, 10);
+      if (!Number.isInteger(slot) || slot < 0 || slot >= SIMULATED_SLOT_COUNT) {
+        throw new HttpError(404, 'unknown_slot', 'Unknown simulation slot.');
+      }
+
+      const cards = await ensureSimulatedCards(db);
+      const card = cards[slot];
+      const asset = card?.print_asset_id ? getAsset(db, card.print_asset_id) : null;
+      if (!asset) {
+        throw new HttpError(404, 'card_not_found', 'The simulated card is not available.');
+      }
+
+      res.set('Cache-Control', 'public, max-age=60');
+      res.type(asset.mime).sendFile(assetAbsolutePath(asset.storage_key));
     } catch (error) {
       next(error);
     }

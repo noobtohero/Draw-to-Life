@@ -39,6 +39,7 @@ export function markerFootprintMm(markerSizeMm = AR_MARKER_SIZE_MM) {
  */
 async function renderTextLayer(text, { width, height, fontSize = 44 }) {
   try {
+    const sharp = await loadSharp();
     return await sharp({
       text: {
         text,

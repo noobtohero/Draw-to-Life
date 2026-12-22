@@ -89,6 +89,9 @@ storage/
 *.db-wal
 *.db-shm
 
+# Scratch files of local test runs
+tmp/
+
 # NitroJS
 .nitro/
 

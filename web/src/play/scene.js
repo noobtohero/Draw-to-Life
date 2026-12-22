@@ -101,6 +101,13 @@ export function createScene({ canvas, frameWidth, frameHeight, focalLength }) {
     renderer.render(scene, camera);
   }
 
+  /** Follows a changed frame size, for example after a camera rotation. */
+  function setFrameSize(width, height) {
+    renderer.setSize(width, height, false);
+    camera.aspect = width / height;
+    camera.updateProjectionMatrix();
+  }
+
   return {
     scene,
     camera,
@@ -110,6 +117,7 @@ export function createScene({ canvas, frameWidth, frameHeight, focalLength }) {
     updateActors,
     removeActor,
     setOpacity,
+    setFrameSize,
     render,
     dispose() {
       for (const markerId of [...sprites.keys()]) removeActor(markerId);

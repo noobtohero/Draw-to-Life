@@ -101,6 +101,43 @@ Ownership is proven with the owner token that is returned once at upload time;
 only its hash is stored. Accounts and full moderation workflows are not part of
 the MVP yet.
 
+## Testing
+
+```bash
+npm test
+```
+
+The suite covers the configuration, the database, the upload validation, the
+background removal, the marker rendering (including reading a marker back with
+the detector), the pose solver, the character state machine and every API route.
+
+### Testing the player without a camera
+
+With `SIMULATED_PLAYER_ENABLED=true` the page `/simulate` replaces the camera
+with two generated cards that move slightly on a table. It runs the exact same
+detection, tracking and animation code as `/play`, so the whole pipeline can be
+checked on a development machine:
+
+```bash
+SIMULATED_PLAYER_ENABLED=true npm start
+# open http://localhost:3000/simulate and press "เริ่มการจำลอง"
+```
+
+The simulated cards are created with the regular production pipeline, so their
+markers and images are identical to a real card.
+
+### Checklist for a real phone
+
+1. Create a card on `/create` and download the print file.
+2. Print it at 100 % scale (no "fit to page") on ordinary paper.
+3. Open `https://ar.noobtohero.com/play` on the phone and allow the camera.
+4. Put one card on the table and check that the character appears on it.
+5. Put a second card next to it and check that both characters walk towards each
+   other and greet.
+6. Take the reference card out of the frame: the movement must stop and the
+   page must ask for the card again.
+7. Put it back: the characters continue.
+
 ## Working on the project
 
 Follow the rules in [AGENTS.md](./AGENTS.md): run the tests, review the diff for

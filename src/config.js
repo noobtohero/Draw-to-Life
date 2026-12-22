@@ -86,6 +86,10 @@ export const BACKGROUND_REMOVAL_MODE = readEnum(
   BACKGROUND_REMOVAL_MODES,
 );
 
+// The simulated player replaces the camera with generated card images. It is a
+// development aid and stays disabled in production.
+export const SIMULATED_PLAYER_ENABLED = readBool('SIMULATED_PLAYER_ENABLED', false);
+
 // Optional OpenRouter-backed animation. The key never leaves the server and the
 // feature stays disabled until it is explicitly enabled.
 export const AI_CHARACTER_ANIMATION_ENABLED = readBool('AI_CHARACTER_ANIMATION_ENABLED', false);

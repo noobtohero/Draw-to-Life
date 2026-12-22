@@ -19,7 +19,10 @@ export function createPoseEstimator({ modelSizeMm, focalLength }) {
  * pose solver works on centred coordinates.
  */
 export function estimatePose(estimator, corners, { width, height }) {
-  const centered = corners.map(([x, y]) => ({ x: x - width / 2, y: y - height / 2 }));
+  const centered = corners.map((corner) => ({
+    x: corner.x - width / 2,
+    y: corner.y - height / 2,
+  }));
   const pose = estimator.pose(centered);
 
   return {
