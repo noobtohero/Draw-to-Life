@@ -1,12 +1,18 @@
 import { mkdirSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 
-// `node:sqlite` is a built-in module since Node.js 22.5. It is imported
-// dynamically and its absence is not fatal: the server then starts without a
-// database and the API routes report that the database is unavailable.
+// `node:sqlite` is a built-in module since Node.js 22.5. It is loaded through
+// `createRequire` instead of a dynamic import, because a top-level await in
+// the module graph would break `require()` of this ES module (for example when
+// the hosting platform loads `server.js` directly). Its absence is not fatal:
+// the server then starts without a database and the API routes report that the
+// database is unavailable.
+const require = createRequire(import.meta.url);
+
 let DatabaseSync = null;
 try {
-  ({ DatabaseSync } = await import('node:sqlite'));
+  ({ DatabaseSync } = require('node:sqlite'));
 } catch {
   DatabaseSync = null;
 }

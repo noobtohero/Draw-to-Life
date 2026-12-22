@@ -1,5 +1,3 @@
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { APP_NAME, DATABASE_PATH, HOST, PORT } from './src/config.js';
 import { applyMigrations } from './src/db/migrate.js';
 import { openDatabase } from './src/db/sqlite.js';
@@ -38,6 +36,8 @@ export function startServer({ port = PORT, host = HOST } = {}) {
     db,
     jobRunner: services.jobRunner,
     uploadRateLimiter: services.uploadRateLimiter,
+    feedRateLimiter: services.feedRateLimiter,
+    reportRateLimiter: services.reportRateLimiter,
   });
 
   const server = app.listen(port, host, () => {
@@ -50,10 +50,11 @@ export function startServer({ port = PORT, host = HOST } = {}) {
   return { app, server, db, services };
 }
 
-// Only start a listener when this module is the process entry point, so tests
-// can import `createApp` without binding a port.
-const entryPoint = process.argv[1] ? path.resolve(process.argv[1]) : null;
-const isEntryPoint = entryPoint === path.resolve(fileURLToPath(import.meta.url));
-if (isEntryPoint) {
+// The server starts as soon as this module is loaded. Hosting platforms either
+// load `server.cjs` (which imports this module) or `server.js` directly, and in
+// both cases the process entry point is not this file. Tests that only need the
+// Express app import `src/app.js` instead.
+const autoStartDisabled = process.env.DTS_DISABLE_AUTOSTART === '1';
+if (!autoStartDisabled) {
   startServer();
 }
