@@ -1,43 +1,42 @@
 {
   "name": "draw-to-life",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "private": true,
-  "description": "WebAR prototype: a drawing anchored to a printed card, with idle and jump animations.",
+  "description": "AR card game: create collectible cards from drawings and battle with them in WebAR.",
   "type": "module",
   "main": "server.cjs",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.5.0"
   },
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "dev:https": "node scripts/dev-https.mjs",
-    "make-marker": "node scripts/make-marker.mjs",
-    "make-sample-drawing": "node scripts/make-sample-drawing.mjs",
-    "compile-target": "node scripts/compile-target.mjs",
-    "prepare-character": "node scripts/prepare-character.mjs",
-    "make-card": "node scripts/make-card.mjs",
-    "fetch-bg-model": "node scripts/fetch-bg-model.mjs",
-    "test": "node --test"
+    "dev:client": "vite",
+    "build": "vite build",
+    "test": "node --test",
+    "make-mockups": "node scripts/make-mockups.mjs"
   },
   "dependencies": {
     "@huggingface/transformers": "4.3.2",
-    "@msgpack/msgpack": "^2.8.0",
     "compression": "^1.8.2",
-    "dotenv": "^16.4.7",
-    "express": "^5.1.0",
-    "mind-ar": "1.2.5",
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "express-rate-limit": "^8.7.6",
+    "fontkit": "^3.1.1",
+    "helmet": "^9.0.0",
     "multer": "^2.5.0",
-    "qrcode": "^1.5.4",
     "sharp": "^0.35.6",
-    "three": "0.152.2"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
-    "canvas": "^3.2.5",
-    "jsqr": "^1.4.0",
-    "selfsigned": "^5.5.0"
-  },
-  "overrides": {
-    "canvas": "$canvas"
+    "@ar-js-org/ar.js": "3.4.8",
+    "@tailwindcss/vite": "^4.3.5",
+    "@vitejs/plugin-vue": "^6.1.2",
+    "supertest": "^7.3.2",
+    "tailwindcss": "^4.3.5",
+    "three": "0.164.0",
+    "vite": "^8.4.5",
+    "vue": "^3.5.48",
+    "vue-router": "^5.7.6"
   }
 }

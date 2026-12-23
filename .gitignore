@@ -168,3 +168,9 @@ storage/targets/*
 !storage/targets/marker.mind
 storage/cards/*
 !storage/cards/marker-card.png
+
+# Runtime data for the card game app
+storage/uploads/
+storage/*.sqlite
+storage/*.sqlite-shm
+storage/*.sqlite-wal
