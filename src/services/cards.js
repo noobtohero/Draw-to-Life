@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { CARD_SPEC, MARKER_SPEC, THEME_IDS } from '../config.js';
+import { CARD_SPEC, CARD_STATS, MARKER_SPEC, THEME_IDS } from '../config.js';
 import { HttpError, badRequest, notFound } from '../lib/errors.js';
 import { markerMatrix } from './marker.js';
 import { normalizeArt, renderCardPng, renderCharacter, renderPrintSheet, renderThumb } from './render/index.js';
@@ -112,8 +112,8 @@ export function createCardService({ db, config, uploadService, jobService }) {
   }
 
   function rollStats(id) {
-    const hp = 80 + (Number.parseInt(id.slice(0, 2), 16) % 6) * 10;
-    const atk = 12 + (Number.parseInt(id.slice(2, 4), 16) % 10);
+    const hp = CARD_STATS.hpBase + (Number.parseInt(id.slice(0, 2), 16) % CARD_STATS.hpVariants) * CARD_STATS.hpStep;
+    const atk = CARD_STATS.atkBase + (Number.parseInt(id.slice(2, 4), 16) % CARD_STATS.atkVariants);
     return { hp, atk };
   }
 
@@ -214,7 +214,15 @@ export function createCardService({ db, config, uploadService, jobService }) {
     } catch (error) {
       await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
       if (error instanceof HttpError) throw error;
-      if (String(error?.message ?? '').includes('UNIQUE constraint failed: cards.marker_id')) {
+      const message = String(error?.message ?? '');
+      if (message.includes('UNIQUE constraint failed: cards.job_id')) {
+        // A concurrent request created the card from the same artwork while we were rendering.
+        const existing = selectByJob.get(jobId);
+        throw new HttpError(409, 'CARD_ALREADY_CREATED', 'A card has already been created from this artwork', {
+          cardId: existing?.id ?? null,
+        });
+      }
+      if (message.includes('UNIQUE constraint failed: cards.marker_id')) {
         throw new HttpError(409, 'MARKER_CONFLICT', 'Marker id conflict, please try again');
       }
       throw error;

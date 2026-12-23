@@ -43,6 +43,7 @@ export async function renderCardPng(card) {
   const svg = buildCardSvg(card);
   return sharp(Buffer.from(svg))
     .png({ compressionLevel: 9 })
+    .withMetadata({ density: CARD_SPEC.dpi })
     .toBuffer();
 }
 
@@ -131,6 +132,7 @@ export async function renderPrintSheet(cardPngBuffer, { name }) {
       { input: overlay, left: 0, top: 0 },
     ])
     .png({ compressionLevel: 9 })
+    .withMetadata({ density: PRINT_SPEC.dpi })
     .toBuffer();
 }
 

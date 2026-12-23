@@ -10,8 +10,17 @@ const error = ref('');
 const notFound = ref(false);
 
 const theme = computed(() => (card.value ? THEME_META[card.value.theme] || THEME_META.void : THEME_META.void));
-const hpPercent = computed(() => (card.value ? Math.min(100, Math.round((card.value.hp / 140) * 100)) : 0));
-const atkPercent = computed(() => (card.value ? Math.min(100, Math.round((card.value.atk / 25) * 100)) : 0));
+const statRanges = ref({ hpMin: 0, hpMax: 0, atkMin: 0, atkMax: 0 });
+const hpPercent = computed(() => {
+  if (!card.value) return 0;
+  const max = statRanges.value.hpMax || card.value.hp;
+  return Math.min(100, Math.max(0, Math.round((card.value.hp / max) * 100)));
+});
+const atkPercent = computed(() => {
+  if (!card.value) return 0;
+  const max = statRanges.value.atkMax || card.value.atk;
+  return Math.min(100, Math.max(0, Math.round((card.value.atk / max) * 100)));
+});
 
 async function loadCard(id) {
   loading.value = true;
@@ -19,7 +28,9 @@ async function loadCard(id) {
   notFound.value = false;
   card.value = null;
   try {
-    card.value = await api.card(id);
+    const [cardData, health] = await Promise.all([api.card(id), api.health().catch(() => null)]);
+    card.value = cardData;
+    if (health?.limits?.stats) statRanges.value = health.limits.stats;
     document.title = `${card.value.name} — Draw to Life`;
   } catch (err) {
     if (err instanceof ApiError && err.status === 404) {

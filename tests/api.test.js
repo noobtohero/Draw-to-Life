@@ -109,6 +109,7 @@ test('Draw to Life API end-to-end', async (t) => {
         maxUploadBytes: MAX_UPLOAD_BYTES,
         markerCount: 4096,
         themes: ['ember', 'tide', 'verdant', 'void'],
+        stats: { hpMin: 80, hpMax: 130, atkMin: 12, atkMax: 21 },
       });
       assert.equal(res.headers['x-powered-by'], undefined);
       assert.equal(res.headers['x-content-type-options'], 'nosniff');
@@ -441,6 +442,41 @@ test('Draw to Life API end-to-end', async (t) => {
       }
     });
 
+    await t.test('concurrent card creation from the same artwork returns 409 for the loser', async () => {
+      const upload = await uploadImage(main.app, await makeDrawingPng({ color: '#f97316', background: { r: 238, g: 232, b: 220 } }));
+      assert.equal(upload.status, 201);
+      const cutout = await request(main.app).post(`/api/uploads/${upload.body.id}/cutout`);
+      assert.ok([200, 202].includes(cutout.status));
+      await main.services.jobService.waitForIdle();
+      const job = await request(main.app).get(`/api/jobs/${cutout.body.id}`);
+      assert.equal(job.body.status, 'done');
+      const payload = { uploadId: upload.body.id, jobId: job.body.id, name: 'Race Card', flavor: '', theme: 'tide' };
+      const [a, b] = await Promise.all([
+        request(main.app).post('/api/cards').send(payload),
+        request(main.app).post('/api/cards').send(payload),
+      ]);
+      assert.deepEqual([a.status, b.status].sort((x, y) => x - y), [201, 409]);
+      const winner = a.status === 201 ? a.body : b.body;
+      const loser = a.status === 201 ? b.body : a.body;
+      assert.equal(loser.error.code, 'CARD_ALREADY_CREATED');
+      assert.equal(loser.error.details.cardId, winner.id);
+      assert.equal((await request(main.app).get(`/api/cards/${winner.id}`)).status, 200);
+    });
+
+    await t.test('recent feed limits are configurable via environment', async () => {
+      const custom = buildApp({}, { RECENT_DEFAULT_LIMIT: '6', RECENT_MAX_LIMIT: '18' });
+      const health = await request(custom.app).get('/api/health');
+      assert.equal(health.body.limits.recentDefault, 6);
+      assert.equal(health.body.limits.recentMax, 18);
+      const byDefault = await request(custom.app).get('/api/characters/recent');
+      assert.equal(byDefault.status, 200);
+      assert.equal(byDefault.body.limit, 6);
+      assert.equal(byDefault.body.defaultLimit, 6);
+      assert.equal(byDefault.body.maxLimit, 18);
+      const clamped = await request(custom.app).get('/api/characters/recent?limit=99');
+      assert.equal(clamped.body.limit, 18);
+    });
+
     await t.test('redraw is rejected when not configured', async () => {
       const res = await request(main.app).post(`/api/uploads/${firstUploadId}/redraw`);
       assert.equal(res.status, 503);
@@ -576,6 +612,68 @@ test('Draw to Life API end-to-end', async (t) => {
       assert.equal(reused.status, 200);
       assert.equal(reused.body.id, job.body.id);
       assert.equal(calls.filter((call) => call.href.endsWith('/images')).length, 1);
+    });
+
+    await t.test('a slow redraw does not block cutout jobs', async () => {
+      const generated = await makeDrawingPng({ width: 200, height: 200, background: { r: 255, g: 255, b: 255 }, color: '#0ea5e9' });
+      const modelEntry = {
+        id: 'test/redraw-model',
+        architecture: { output_modalities: ['image'], input_modalities: ['text', 'image'] },
+      };
+      let releaseRedraw;
+      const gate = new Promise((resolve) => {
+        releaseRedraw = resolve;
+      });
+      let markStarted;
+      const started = new Promise((resolve) => {
+        markStarted = resolve;
+      });
+      const fetchImpl = async (url) => {
+        const href = String(url);
+        if (href === 'https://openrouter.test/api/v1/images/models') {
+          return new Response(JSON.stringify({ data: [modelEntry] }), { status: 200, headers: { 'content-type': 'application/json' } });
+        }
+        if (href === 'https://openrouter.test/api/v1/images') {
+          markStarted();
+          await gate;
+          return new Response(JSON.stringify({ data: [{ b64_json: generated.toString('base64') }] }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        throw new Error(`Unexpected fetch URL in test: ${href}`);
+      };
+      const app = buildApp(
+        {
+          openrouterApiKey: 'test-secret-key',
+          openrouterRedrawModel: 'test/redraw-model',
+          openrouterBaseUrl: 'https://openrouter.test/api/v1',
+        },
+        {},
+        { fetchImpl },
+      );
+
+      const redrawUpload = await uploadImage(app.app, await makeDrawingPng());
+      assert.equal(redrawUpload.status, 201);
+      const redrawReq = await request(app.app).post(`/api/uploads/${redrawUpload.body.id}/redraw`);
+      assert.equal(redrawReq.status, 202);
+      await started;
+
+      const cutoutUpload = await uploadImage(app.app, await makeDrawingPng({ color: '#16a34a' }));
+      assert.equal(cutoutUpload.status, 201);
+      const cutoutReq = await request(app.app).post(`/api/uploads/${cutoutUpload.body.id}/cutout`);
+      assert.equal(cutoutReq.status, 202);
+
+      const cutoutFinished = await waitFor(async () => {
+        const res = await request(app.app).get(`/api/jobs/${cutoutReq.body.id}`);
+        return res.body.status === 'done';
+      }, 3000);
+      assert.equal(cutoutFinished, true, 'cutout completes while redraw is still waiting');
+      assert.equal((await request(app.app).get(`/api/jobs/${redrawReq.body.id}`)).body.status, 'running');
+
+      releaseRedraw();
+      await app.services.jobService.waitForIdle();
+      assert.equal((await request(app.app).get(`/api/jobs/${redrawReq.body.id}`)).body.status, 'done');
     });
 
     await t.test('write endpoints are rate limited when enabled', async () => {

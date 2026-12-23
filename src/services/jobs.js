@@ -24,7 +24,11 @@ export function createJobService({ db, config, uploadService, cutoutService, red
   const updateFailed = db.prepare("UPDATE jobs SET status = 'failed', error = ?, updated_at = ? WHERE id = ?");
   const selectPending = db.prepare("SELECT id FROM jobs WHERE status IN ('queued', 'running') ORDER BY created_at ASC, rowid ASC");
 
-  let chain = Promise.resolve();
+  // Cutout and redraw use independent queues so a slow remote redraw never blocks local cutouts.
+  const chains = {
+    cutout: Promise.resolve(),
+    redraw: Promise.resolve(),
+  };
   let stopped = false;
 
   function toJob(row) {
@@ -86,7 +90,10 @@ export function createJobService({ db, config, uploadService, cutoutService, red
 
   function enqueue(jobId) {
     if (stopped) return;
-    chain = chain
+    const row = getJobRow(jobId);
+    if (!row) return;
+    const queueKey = row.type === 'redraw' ? 'redraw' : 'cutout';
+    chains[queueKey] = chains[queueKey]
       .then(() => processJob(jobId))
       .catch((error) => {
         logger.error?.(`[jobs] unexpected failure for ${jobId}:`, error);
@@ -144,9 +151,9 @@ export function createJobService({ db, config, uploadService, cutoutService, red
   async function waitForIdle() {
     let snapshot;
     do {
-      snapshot = chain;
-      await snapshot;
-    } while (snapshot !== chain);
+      snapshot = [chains.cutout, chains.redraw];
+      await Promise.all(snapshot);
+    } while (snapshot[0] !== chains.cutout || snapshot[1] !== chains.redraw);
   }
 
   function stop() {

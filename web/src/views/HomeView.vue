@@ -7,13 +7,22 @@ import { api, ApiError } from '../lib/api.js';
 const route = useRoute();
 const router = useRouter();
 
+const FALLBACK_DEFAULT_LIMIT = 12;
+const FALLBACK_MAX_LIMIT = 24;
+
 const characters = ref([]);
 const loading = ref(true);
 const error = ref('');
-const limit = ref(12);
-const defaultLimit = ref(12);
-const maxLimit = ref(24);
-const limitOptions = computed(() => [12, 18, 24].filter((value) => value <= maxLimit.value));
+const limit = ref(FALLBACK_DEFAULT_LIMIT);
+const defaultLimit = ref(FALLBACK_DEFAULT_LIMIT);
+const maxLimit = ref(FALLBACK_MAX_LIMIT);
+const limitOptions = computed(() => {
+  const max = maxLimit.value;
+  const options = [defaultLimit.value, Math.round((defaultLimit.value + max) / 2), max]
+    .map((value) => Math.min(max, Math.max(1, value)))
+    .filter((value, index, list) => list.indexOf(value) === index);
+  return options.sort((a, b) => a - b);
+});
 
 function parseLimit(raw, fallback) {
   const value = Number.parseInt(String(raw ?? ''), 10);
@@ -49,11 +58,11 @@ function openCard(id) {
 onMounted(async () => {
   try {
     const health = await api.health();
-    defaultLimit.value = health.limits?.recentDefault ?? 12;
-    maxLimit.value = health.limits?.recentMax ?? 24;
+    defaultLimit.value = health.limits?.recentDefault ?? FALLBACK_DEFAULT_LIMIT;
+    maxLimit.value = health.limits?.recentMax ?? FALLBACK_MAX_LIMIT;
     limit.value = parseLimit(route.query.limit, defaultLimit.value);
   } catch {
-    limit.value = parseLimit(route.query.limit, 12);
+    limit.value = parseLimit(route.query.limit, FALLBACK_DEFAULT_LIMIT);
   }
   await loadCharacters();
 });

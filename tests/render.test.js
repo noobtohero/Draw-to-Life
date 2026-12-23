@@ -65,6 +65,7 @@ test('renderCardPng produces a 1500x2100 card, thumb and print sheet at spec siz
   assert.equal(cardMeta.format, 'png');
   assert.equal(cardMeta.width, CARD_SPEC.width);
   assert.equal(cardMeta.height, CARD_SPEC.height);
+  assert.equal(cardMeta.density, CARD_SPEC.dpi);
 
   const thumb = await renderThumb(cardPng);
   const thumbMeta = await sharp(thumb).metadata();
@@ -83,6 +84,7 @@ test('renderCardPng produces a 1500x2100 card, thumb and print sheet at spec siz
   assert.equal(printMeta.format, 'png');
   assert.equal(printMeta.width, PRINT_SPEC.pageWidth);
   assert.equal(printMeta.height, PRINT_SPEC.pageHeight);
+  assert.equal(printMeta.density, PRINT_SPEC.dpi);
 });
 
 test('renderMarkerPng renders a decodable 5x5 BCH marker with a white quiet zone', async () => {

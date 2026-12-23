@@ -10,7 +10,7 @@ AR card game web app: turn a drawing into a collectible trading card with an emb
 - **Create** (`/create`): upload a PNG/JPG/WEBP drawing, pick a background-removal mode, choose one of 4 themes (`ember`, `tide`, `verdant`, `void`), set a name and optional flavor text, and receive a print-ready card.
   - **Fast cutout** (default): local, on-server background removal. Existing transparency is kept, uniform paper backgrounds are flood-filled from the border, and photos/gradients fall back to **MODNet** (`Xenova/modnet` via `@huggingface/transformers`).
   - **AI redraw** (optional): sends the drawing to **OpenRouter** with a configured image model, then runs the generated image through the same local cutout. Disabled cleanly when `OPENROUTER_API_KEY` / `OPENROUTER_REDRAW_MODEL` are not set.
-- **Home** (`/`): a live galaxy canvas showing the latest created characters (default 12, max 24, selectable 12/18/24). Click a character to open its card.
+- **Home** (`/`): a live galaxy canvas showing the latest created characters (default 12, max 24, configurable via `RECENT_DEFAULT_LIMIT` / `RECENT_MAX_LIMIT`, with a 3-step selector in the UI). Click a character to open its card.
 - **Card detail** (`/cards/:id`): card preview, stats (HP/ATK), theme, marker preview and download links.
 - **Print sheet** (`/cards/:id/print`): A4 @ 300 DPI sheet with the card at its real 2.5 × 3.5 in size, crop marks and a print stylesheet.
 - **AR scan** (`/scan`): rear-camera AR using AR.js marker tracking and Three.js.
@@ -64,6 +64,8 @@ The first fast-cutout run on an image that needs MODNet downloads `Xenova/modnet
 | `MODELS_DIR` | `<STORAGE_DIR>/models` | Cache directory for the MODNet model. |
 | `PUBLIC_DIR` | `./public/build` | Built client directory served by Express. |
 | `RATE_LIMIT_MAX` | `120` | Max write requests (uploads, cutout, redraw, cards) per IP per 10 minutes. |
+| `RECENT_DEFAULT_LIMIT` | `12` | Default number of latest characters shown on the Home galaxy (clamped to `RECENT_MAX_LIMIT`). |
+| `RECENT_MAX_LIMIT` | `24` | Maximum `limit` accepted by `/api/characters/recent` (hard cap 100). |
 | `OPENROUTER_API_KEY` | empty | Server-side OpenRouter key. Never sent to the browser. |
 | `OPENROUTER_REDRAW_MODEL` | empty | Image model id supporting image output + reference image input (e.g. `google/gemini-3.1-flash-image`). |
 | `OPENROUTER_BASE_URL` | `https://openrouter.ai/api/v1` | OpenRouter API base URL. |
@@ -114,9 +116,9 @@ scripts/make-mockups.mjs   Mockup generator
 
 ## Card and marker specifications
 
-- Card: **1500 × 2100 px** PNG, 5:7 aspect, 2.5 × 3.5 in @ 600 DPI, 4 colorways.
+- Card: **1500 × 2100 px** PNG, 5:7 aspect, 2.5 × 3.5 in @ 600 DPI (DPI is embedded in the PNG), 4 colorways.
 - Thumbnail: 450 × 630 WebP. Character asset for the galaxy/AR: transparent WebP, max 480 px edge.
-- Print sheet: **2480 × 3508 px** (A4 @ 300 DPI), card placed at 750 × 1050 px with crop marks.
+- Print sheet: **2480 × 3508 px** (A4 @ 300 DPI, embedded in the PNG), card placed at 750 × 1050 px with crop marks.
 - Marker: AR.js matrix code **5×5_BCH_22_12_5**, ids `0–4095`, pattern ratio 0.5, black-region labeling.
   - Each card embeds a white 640 × 640 marker panel with a 520 × 520 black square (data area 260 px, cells 52 px) at the bottom of the card.
   - Standalone marker images (`/api/markers/:id/image`) are 1024 px PNGs with a 15% white quiet zone.

@@ -3,7 +3,7 @@ import express from 'express';
 import multer from 'multer';
 import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
-import { MARKER_SPEC, THEME_IDS } from '../config.js';
+import { CARD_STAT_RANGES, MARKER_SPEC, THEME_IDS } from '../config.js';
 import { HttpError, badRequest, notFound } from '../lib/errors.js';
 import { assertMarkerId } from '../services/marker.js';
 import { isUploadId } from '../services/uploads.js';
@@ -14,7 +14,7 @@ const createCardSchema = z.object({
   jobId: z.string().trim().min(1),
   name: z.string().trim().min(1).max(40),
   flavor: z.string().trim().max(200).optional().default(''),
-  theme: z.enum(['ember', 'tide', 'verdant', 'void']),
+  theme: z.enum([...THEME_IDS]),
 });
 
 function parseLimit(raw, { defaultValue, max }) {
@@ -86,6 +86,7 @@ export function createApiRouter({ config, services, version }) {
         maxUploadBytes: config.maxUploadBytes,
         markerCount: MARKER_SPEC.count,
         themes: THEME_IDS,
+        stats: CARD_STAT_RANGES,
       },
     });
   });
@@ -177,7 +178,7 @@ export function createApiRouter({ config, services, version }) {
 
   router.get('/cards', (req, res, next) => {
     try {
-      const limit = parseLimit(req.query.limit, { defaultValue: config.recentDefaultLimit, max: 48 });
+      const limit = parseLimit(req.query.limit, { defaultValue: config.recentDefaultLimit, max: config.cardsPageMaxLimit });
       const rawOffset = req.query.offset;
       let offset = 0;
       if (rawOffset !== undefined && rawOffset !== '') {
