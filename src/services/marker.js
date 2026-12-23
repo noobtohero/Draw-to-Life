@@ -1,207 +1,96 @@
-import { createRequire } from 'node:module';
-import { AR_MARKER_DICTIONARY, AR_MARKER_SIZE_MM } from '../config.js';
-import { loadSharp } from './sharp-loader.js';
+import { MARKER_SPEC } from '../config.js';
+import { badRequest } from '../lib/errors.js';
 
-const require = createRequire(import.meta.url);
+// BCH(22,12,5) generator polynomial used by ARToolkit matrix code 5x5_BCH_22_12_5.
+// Bit layout and orientation cells were validated against canonical ARToolkit marker images.
+const GENERATOR = Object.freeze([1, 0, 0, 1, 0, 1, 1, 0, 1, 1, 1]);
+const DATA_BITS = 12;
+const PARITY_BITS = 10;
+const TOTAL_BITS = DATA_BITS + PARITY_BITS;
 
-// The ArUco library is loaded lazily so the server can start even when the
-// dependency is not installed yet; only marker rendering needs it.
-let arucoLibrary = null;
+const GRID = 5;
+const ORIENTATION_CELLS = new Map([
+  ['0,0', 1],
+  ['4,0', 1],
+  ['4,4', 0],
+]);
 
-function loadAruco() {
-  if (!arucoLibrary) {
-    arucoLibrary = require('js-aruco2');
-  }
-  return arucoLibrary;
+export function isValidMarkerId(id) {
+  return Number.isInteger(id) && id >= MARKER_SPEC.minId && id <= MARKER_SPEC.maxId;
 }
 
-/**
- * The ArUco marker grid.
- *
- * `js-aruco2` draws a black marker square with a one-cell black border and
- * white cells for the "1" bits, so the marker must be rasterised exactly the
- * same way for the detector to recognise it.
- */
-export const MARKER_BORDER_CELLS = 1;
-export const MARKER_QUIET_CELLS = 1;
-
-export class MarkerError extends Error {
-  constructor(code, message) {
-    super(message);
-    this.name = 'MarkerError';
-    this.code = code;
+export function assertMarkerId(id) {
+  if (!isValidMarkerId(id)) {
+    throw badRequest('INVALID_MARKER_ID', `Marker id must be an integer between ${MARKER_SPEC.minId} and ${MARKER_SPEC.maxId}`);
   }
 }
 
-function getDictionary(dictionaryName = AR_MARKER_DICTIONARY) {
-  let AR;
-  try {
-    ({ AR } = loadAruco());
-  } catch (error) {
-    throw new MarkerError(
-      'marker_library_missing',
-      'The ArUco marker library is not installed on this server.',
-    );
-  }
-  try {
-    return new AR.Dictionary(dictionaryName);
-  } catch (error) {
-    throw new MarkerError('unknown_dictionary', `Unknown marker dictionary "${dictionaryName}".`);
-  }
-}
+/** Returns the 22-bit BCH codeword (10 parity bits followed by 12 data bits, LSB first). */
+export function encodeMarkerBits(id) {
+  assertMarkerId(id);
+  const codeword = new Uint8Array(TOTAL_BITS);
+  const parity = codeword.subarray(0, PARITY_BITS);
+  const data = codeword.subarray(PARITY_BITS, TOTAL_BITS);
 
-/** Number of data cells per side of the marker. */
-export function markerDataCells(dictionaryName = AR_MARKER_DICTIONARY) {
-  const dictionary = getDictionary(dictionaryName);
-  return Math.round(Math.sqrt(dictionary.nBits));
-}
-
-/** Cells per side of the printed marker square, including its black border. */
-export function markerSquareCells(dictionaryName = AR_MARKER_DICTIONARY) {
-  return markerDataCells(dictionaryName) + 2 * MARKER_BORDER_CELLS;
-}
-
-/** Cells per side including the white quiet zone around the marker. */
-export function markerFootprintCells(dictionaryName = AR_MARKER_DICTIONARY) {
-  return markerSquareCells(dictionaryName) + 2 * MARKER_QUIET_CELLS;
-}
-
-export function markerCapacity(dictionaryName = AR_MARKER_DICTIONARY) {
-  return getDictionary(dictionaryName).codeList.length;
-}
-
-/**
- * Renders a marker as raw RGBA pixels.
- *
- * The marker square is `sizeMm` millimetres wide and is surrounded by a white
- * quiet zone of one cell, which the detector needs to find the marker border.
- */
-export function renderMarkerPixels({
-  markerId,
-  dpi,
-  sizeMm = AR_MARKER_SIZE_MM,
-  dictionaryName = AR_MARKER_DICTIONARY,
-}) {
-  const dictionary = getDictionary(dictionaryName);
-  const code = dictionary.codeList[markerId];
-  if (code === undefined) {
-    throw new MarkerError(
-      'unknown_marker_id',
-      `Marker id ${markerId} does not exist in dictionary "${dictionaryName}".`,
-    );
+  let remaining = id;
+  for (let i = 0; i < DATA_BITS; i++) {
+    data[i] = remaining & 1;
+    remaining >>>= 1;
   }
 
-  const dataCells = markerDataCells(dictionaryName);
-  const squareCells = markerSquareCells(dictionaryName);
-  const footprintCells = markerFootprintCells(dictionaryName);
-
-  // The printed edge length covers the marker square only; the quiet zone is
-  // added on top of it.
-  const millimetresPerCell = sizeMm / squareCells;
-  const cellPixels = Math.max(1, Math.round((millimetresPerCell * dpi) / 25.4));
-  const footprintPixels = footprintCells * cellPixels;
-
-  const pixels = Buffer.alloc(footprintPixels * footprintPixels * 4, 255);
-  const setPixel = (x, y, value) => {
-    const offset = (y * footprintPixels + x) * 4;
-    pixels[offset] = value;
-    pixels[offset + 1] = value;
-    pixels[offset + 2] = value;
-    pixels[offset + 3] = 255;
-  };
-
-  const markerOrigin = MARKER_QUIET_CELLS * cellPixels;
-  const markerSize = squareCells * cellPixels;
-
-  // Black marker square.
-  for (let y = 0; y < markerSize; y += 1) {
-    for (let x = 0; x < markerSize; x += 1) {
-      setPixel(markerOrigin + x, markerOrigin + y, 0);
+  for (let i = DATA_BITS - 1; i >= 0; i--) {
+    const feedback = data[i] ^ parity[PARITY_BITS - 1];
+    for (let j = PARITY_BITS - 1; j > 0; j--) {
+      parity[j] = GENERATOR[j] ? parity[j - 1] ^ feedback : parity[j - 1];
     }
+    parity[0] = GENERATOR[0] & feedback;
   }
+  return codeword;
+}
 
-  // White cells for the "1" bits of the code.
-  const dataOrigin = markerOrigin + MARKER_BORDER_CELLS * cellPixels;
-  for (let row = 0; row < dataCells; row += 1) {
-    for (let column = 0; column < dataCells; column += 1) {
-      if (code[row * dataCells + column] !== '1') continue;
-      for (let y = 0; y < cellPixels; y += 1) {
-        for (let x = 0; x < cellPixels; x += 1) {
-          setPixel(dataOrigin + column * cellPixels + x, dataOrigin + row * cellPixels + y, 255);
-        }
+/** Returns a 5x5 matrix of 0/1 cells for the marker, including orientation cells. */
+export function markerMatrix(id) {
+  const bits = encodeMarkerBits(id);
+  const matrix = Array.from({ length: GRID }, () => Array(GRID).fill(0));
+  let bitIndex = 0;
+  for (let row = 0; row < GRID; row++) {
+    for (let col = 0; col < GRID; col++) {
+      const key = `${row},${col}`;
+      if (ORIENTATION_CELLS.has(key)) {
+        matrix[row][col] = ORIENTATION_CELLS.get(key);
+      } else {
+        matrix[row][col] = bits[TOTAL_BITS - 1 - bitIndex];
+        bitIndex++;
       }
     }
   }
-
-  return { pixels, width: footprintPixels, height: footprintPixels, cellPixels };
-}
-
-/** Renders a marker as a PNG buffer. */
-export async function renderMarkerPng(options) {
-  const sharp = await loadSharp();
-  const { pixels, width, height } = renderMarkerPixels(options);
-  return sharp(pixels, { raw: { width, height, channels: 4 } }).png().toBuffer();
+  return matrix;
 }
 
 /**
- * Detects the marker ids inside a PNG buffer.
- *
- * The image is padded with white margin before detection, because the detector
- * needs a plain border around the marker to find its contour.
+ * SVG for an ARToolkit 5x5 matrix marker.
+ * The black square is 1000x1000 user units: outer 25% border, centre 50% data area (5x5 cells of 10%).
+ * `quietZone` adds a white margin expressed in the same units around the black square.
  */
-export async function detectMarkerIds(pngBuffer, dictionaryName = AR_MARKER_DICTIONARY) {
-  const sharp = await loadSharp();
-  const { data, info } = await sharp(pngBuffer)
-    .ensureAlpha()
-    .raw()
-    .toBuffer({ resolveWithObject: true });
-
-  const margin = Math.max(16, Math.round(Math.min(info.width, info.height) * 0.25));
-  const padded = Buffer.alloc((info.width + margin * 2) * (info.height + margin * 2) * 4, 255);
-  for (let y = 0; y < info.height; y += 1) {
-    for (let x = 0; x < info.width; x += 1) {
-      const source = (y * info.width + x) * 4;
-      const target = ((y + margin) * (info.width + margin * 2) + x + margin) * 4;
-      padded[target] = data[source];
-      padded[target + 1] = data[source + 1];
-      padded[target + 2] = data[source + 2];
-      padded[target + 3] = 255;
+export function markerSvg(id, { quietZone = 0 } = {}) {
+  const matrix = markerMatrix(id);
+  const size = 1000;
+  const total = size + quietZone * 2;
+  const cells = [];
+  for (let row = 0; row < GRID; row++) {
+    for (let col = 0; col < GRID; col++) {
+      if (!matrix[row][col]) continue;
+      const x = 250 + col * 100;
+      const y = 250 + row * 100;
+      cells.push(`<rect x="${x}" y="${y}" width="100" height="100" fill="#000"/>`);
     }
   }
-
-  let Detector;
-  try {
-    ({ Detector } = loadAruco().AR);
-  } catch (error) {
-    throw new MarkerError(
-      'marker_library_missing',
-      'The ArUco marker library is not installed on this server.',
-    );
-  }
-  const detector = new Detector({ dictionaryName });
-  const markers = detector.detect({
-    width: info.width + margin * 2,
-    height: info.height + margin * 2,
-    data: new Uint8ClampedArray(padded),
-  });
-
-  return markers.map((marker) => ({ id: marker.id, hammingDistance: marker.hammingDistance }));
-}
-
-/**
- * Verifies that a rendered marker can be read back with the expected id.
- *
- * This is the guard that keeps an unreadable marker from ever being published.
- */
-export async function validateMarker(markerId, options) {
-  const png = await renderMarkerPng({ ...options, markerId });
-  const detected = await detectMarkerIds(png, options.dictionaryName);
-  const match = detected.find((marker) => marker.id === markerId);
-  if (!match) {
-    throw new MarkerError(
-      'marker_not_readable',
-      `The rendered marker ${markerId} could not be read back from the image.`,
-    );
-  }
-  return { png, detected };
+  return [
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${total}" height="${total}" viewBox="${-quietZone} ${-quietZone} ${total} ${total}" shape-rendering="crispEdges">`,
+    quietZone > 0 ? `<rect x="${-quietZone}" y="${-quietZone}" width="${total}" height="${total}" fill="#fff"/>` : '',
+    `<rect x="0" y="0" width="${size}" height="${size}" fill="#000"/>`,
+    `<rect x="250" y="250" width="500" height="500" fill="#fff"/>`,
+    ...cells,
+    '</svg>',
+  ].join('');
 }

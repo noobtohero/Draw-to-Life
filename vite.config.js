@@ -1,33 +1,37 @@
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
+import vue from '@vitejs/plugin-vue';
 import tailwindcss from '@tailwindcss/vite';
 
-const PROJECT_ROOT = import.meta.dirname;
+const rootDir = path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig({
-  root: path.join(PROJECT_ROOT, 'web'),
-  plugins: [tailwindcss()],
-  build: {
-    // The build output is tracked in git and deployed as-is, because the
-    // production host only runs `npm install` and cannot build the client.
-    outDir: path.join(PROJECT_ROOT, 'public', 'build'),
-    emptyOutDir: true,
-    rollupOptions: {
-      input: {
-        index: path.join(PROJECT_ROOT, 'web', 'index.html'),
-        create: path.join(PROJECT_ROOT, 'web', 'create.html'),
-        play: path.join(PROJECT_ROOT, 'web', 'play.html'),
-        cards: path.join(PROJECT_ROOT, 'web', 'cards.html'),
-        characters: path.join(PROJECT_ROOT, 'web', 'characters.html'),
-        simulate: path.join(PROJECT_ROOT, 'web', 'simulate.html'),
-      },
+  root: path.join(rootDir, 'web'),
+  plugins: [vue(), tailwindcss()],
+  resolve: {
+    alias: {
+      '@': path.join(rootDir, 'web', 'src'),
     },
   },
   server: {
     port: 5173,
-    // The Vite dev server proxies API calls to the Express backend.
     proxy: {
-      '/api': 'http://localhost:3000',
+      '/api': 'http://127.0.0.1:3000',
+    },
+  },
+  build: {
+    outDir: path.join(rootDir, 'public', 'build'),
+    emptyOutDir: true,
+    target: 'es2022',
+    chunkSizeWarningLimit: 2500,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules/three')) return 'three';
+          return undefined;
+        },
+      },
     },
   },
 });

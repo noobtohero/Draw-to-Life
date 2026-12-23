@@ -83,15 +83,6 @@ out
 dist
 .output
 
-# Draw to Life runtime data (uploads, generated cards, local database)
-storage/
-*.db
-*.db-wal
-*.db-shm
-
-# Scratch files of local test runs
-tmp/
-
 # NitroJS
 .nitro/
 
@@ -164,3 +155,22 @@ vite.config.ts.timestamp-*
 .nx/cache
 .nx/workspace-data
 .nx/migrate-runs
+
+# Runtime uploads and per-experience generated assets (keep Phase 1 sample only)
+storage/drawings/
+storage/experiences/
+storage/markers/
+storage/models/
+storage/animations/
+storage/characters/*
+!storage/characters/dino.png
+storage/targets/*
+!storage/targets/marker.mind
+storage/cards/*
+!storage/cards/marker-card.png
+
+# Runtime data for the card game app
+storage/uploads/
+storage/*.sqlite
+storage/*.sqlite-shm
+storage/*.sqlite-wal

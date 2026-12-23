@@ -1,59 +1,29 @@
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { APP_NAME, DATABASE_PATH, HOST, PORT } from './src/config.js';
-import { applyMigrations } from './src/db/migrate.js';
-import { openDatabase } from './src/db/sqlite.js';
-import { createApp, createServices } from './src/app.js';
+import 'dotenv/config';
+import { loadConfig } from './src/config.js';
+import { createApp } from './src/app.js';
 
-export { createApp, createServices };
+const config = loadConfig();
+const { app, close } = createApp(config);
 
-/**
- * Opens the database and applies the migrations.
- *
- * A database failure must not take the whole site down: the pages stay
- * reachable and the API answers with a clear "database unavailable" error, so
- * the deployment shows what is wrong instead of a blank 500.
- */
-export function openDatabaseWithMigrations(databasePath = DATABASE_PATH) {
-  try {
-    const db = openDatabase(databasePath);
-    applyMigrations(db);
-    return { db, error: null };
-  } catch (error) {
-    console.error('The database could not be opened:', error);
-    return { db: null, error };
-  }
-}
+const server = app.listen(config.port, config.host, () => {
+  console.log(`[draw-to-life] listening on http://${config.host}:${config.port} (${config.nodeEnv})`);
+});
 
-export function startServer({ port = PORT, host = HOST } = {}) {
-  const { db, error } = openDatabaseWithMigrations();
-
-  const services = createServices({ db });
-  const recovered = services.jobRunner.recoverInterruptedJobs();
-  if (recovered > 0) {
-    console.log(`Re-queued ${recovered} interrupted job(s)`);
-  }
-
-  const app = createApp({
-    db,
-    jobRunner: services.jobRunner,
-    uploadRateLimiter: services.uploadRateLimiter,
+let shuttingDown = false;
+function shutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`[draw-to-life] ${signal} received, shutting down`);
+  server.close(() => {
+    close();
+    process.exit(0);
   });
-
-  const server = app.listen(port, host, () => {
-    console.log(`${APP_NAME} listening on http://${host}:${port}`);
-    if (error) {
-      console.error('The application is running without a database; API routes will fail.');
-    }
-  });
-
-  return { app, server, db, services };
+  // Passenger may keep idle connections open; force exit after a short grace period.
+  setTimeout(() => {
+    close();
+    process.exit(0);
+  }, 5000).unref();
 }
 
-// Only start a listener when this module is the process entry point, so tests
-// can import `createApp` without binding a port.
-const entryPoint = process.argv[1] ? path.resolve(process.argv[1]) : null;
-const isEntryPoint = entryPoint === path.resolve(fileURLToPath(import.meta.url));
-if (isEntryPoint) {
-  startServer();
-}
+process.on('SIGINT', () => shutdown('SIGINT'));
+process.on('SIGTERM', () => shutdown('SIGTERM'));

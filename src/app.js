@@ -1,131 +1,148 @@
-import compression from 'compression';
+import fs from 'node:fs';
+import path from 'node:path';
 import express from 'express';
-import { getAsset } from './domain/assets.js';
-import { CHARACTER_STATUS, getCharacter, updateCharacter } from './domain/characters.js';
-import { JOB_TYPE } from './domain/jobs.js';
-import { HttpError, errorHandler, notFoundHandler } from './middleware/error.js';
-import { createRateLimiter } from './middleware/rate-limit.js';
+import helmet from 'helmet';
+import compression from 'compression';
+import multer from 'multer';
+import { ROOT_DIR } from './config.js';
+import { openDatabase } from './db/index.js';
+import { HttpError } from './lib/errors.js';
+import { createUploadService } from './services/uploads.js';
+import { createCutoutService } from './services/cutout.js';
+import { createRedrawClient } from './services/redraw.js';
+import { createJobService } from './services/jobs.js';
+import { createCardService } from './services/cards.js';
+import { createMarkerService } from './services/markers.js';
 import { createApiRouter } from './routes/api.js';
-import { createCreatorRouter } from './routes/creator.js';
-import { createFeedRouter } from './routes/feed.js';
-import { createPagesRouter } from './routes/pages.js';
-import { createPlayRouter } from './routes/play.js';
-import { prepareCharacterCutout } from './services/character-preparation.js';
-import { createJobQueue } from './services/job-queue.js';
-import { createJobRunner } from './services/job-runner.js';
-import { securityHeaders } from './middleware/security-headers.js';
-import {
-  LOOKUP_RATE_LIMIT_MAX,
-  LOOKUP_RATE_LIMIT_WINDOW_MS,
-  REPORT_RATE_LIMIT_MAX,
-  REPORT_RATE_LIMIT_WINDOW_MS,
-  UPLOAD_RATE_LIMIT_MAX,
-  UPLOAD_RATE_LIMIT_WINDOW_MS,
-} from './config.js';
 
-// Image processing runs one job at a time: the deployment target is a single
-// small instance and parallel segmentation would starve the web server.
-export const JOB_CONCURRENCY = 1;
-
-function createUnavailableJobRunner() {
-  // Without a database no job can be persisted, so the runner reports every
-  // request as unavailable instead of failing with a driver error.
-  return {
-    register() {},
-    enqueue() {},
-    run: async () => null,
-    recoverInterruptedJobs: () => 0,
-  };
-}
-
-export function createServices({ db }) {
-  const queue = createJobQueue({ concurrency: JOB_CONCURRENCY });
-  const jobRunner = db ? createJobRunner({ db, queue }) : createUnavailableJobRunner();
-
-  if (db) {
-    jobRunner.register(JOB_TYPE.backgroundRemoval, async (job) => {
-      const character = getCharacter(db, job.character_id);
-      if (!character) {
-        const error = new Error('The character does not exist.');
-        error.code = 'character_not_found';
-        throw error;
-      }
-
-      const sourceAsset = getAsset(db, character.original_asset_id);
-      if (!sourceAsset) {
-        const error = new Error('The original image is missing.');
-        error.code = 'original_asset_missing';
-        throw error;
-      }
-
-      updateCharacter(db, character.id, {
-        status: CHARACTER_STATUS.processing,
-        updated_at: new Date().toISOString(),
-      });
-      return prepareCharacterCutout({ db, character, sourceAsset });
-    });
+function readVersion() {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'));
+    return pkg.version ?? '0.0.0';
+  } catch {
+    return '0.0.0';
   }
-
-  const uploadRateLimiter = createRateLimiter({
-    windowMs: UPLOAD_RATE_LIMIT_WINDOW_MS,
-    max: UPLOAD_RATE_LIMIT_MAX,
-  });
-
-  const feedRateLimiter = createRateLimiter({
-    windowMs: LOOKUP_RATE_LIMIT_WINDOW_MS,
-    max: LOOKUP_RATE_LIMIT_MAX,
-  });
-  const reportRateLimiter = createRateLimiter({
-    windowMs: REPORT_RATE_LIMIT_WINDOW_MS,
-    max: REPORT_RATE_LIMIT_MAX,
-  });
-
-  return { queue, jobRunner, uploadRateLimiter, feedRateLimiter, reportRateLimiter };
 }
 
-export function createApp({
-  db,
-  buildDir,
-  jobRunner,
-  uploadRateLimiter,
-  feedRateLimiter,
-  reportRateLimiter,
-} = {}) {
+export function createApp(config, { fetchImpl = fetch, logger = console } = {}) {
+  fs.mkdirSync(config.storageDir, { recursive: true });
+  fs.mkdirSync(config.uploadsDir, { recursive: true });
+  fs.mkdirSync(config.cardsDir, { recursive: true });
+  fs.mkdirSync(config.modelsDir, { recursive: true });
+
+  const db = openDatabase(config.databasePath);
+  const uploadService = createUploadService({ db, config });
+  const cutoutService = createCutoutService(config);
+  const redrawClient = createRedrawClient({ ...config.openrouter, fetchImpl });
+  const jobService = createJobService({ db, config, uploadService, cutoutService, redrawClient, logger });
+  const cardService = createCardService({ db, config, uploadService, jobService });
+  const markerService = createMarkerService({ cardService });
+  const services = { db, uploadService, cutoutService, redrawClient, jobService, cardService, markerService };
+
   const app = express();
   app.disable('x-powered-by');
+  if (config.trustProxy) app.set('trust proxy', config.trustProxy);
+
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          scriptSrc: ["'self'", "'wasm-unsafe-eval'"],
+          styleSrc: ["'self'", "'unsafe-inline'"],
+          imgSrc: ["'self'", 'data:', 'blob:'],
+          mediaSrc: ["'self'", 'blob:'],
+          fontSrc: ["'self'", 'data:'],
+          connectSrc: ["'self'"],
+          workerSrc: ["'self'", 'blob:'],
+          objectSrc: ["'none'"],
+          baseUri: ["'self'"],
+          formAction: ["'self'"],
+          frameAncestors: ["'self'"],
+          upgradeInsecureRequests: null,
+        },
+      },
+      crossOriginEmbedderPolicy: false,
+      crossOriginResourcePolicy: { policy: 'same-origin' },
+    }),
+  );
   app.use(compression());
-  app.use(securityHeaders);
-  app.use(express.json({ limit: '1mb' }));
-  app.use(createApiRouter({ db }));
+  app.use(express.json({ limit: '100kb' }));
 
-  // The limiters can be injected for tests; by default they follow the
-  // configured limits.
-  const uploadLimiter =
-    uploadRateLimiter ??
-    createRateLimiter({ windowMs: UPLOAD_RATE_LIMIT_WINDOW_MS, max: UPLOAD_RATE_LIMIT_MAX });
-  const feedLimiter =
-    feedRateLimiter ??
-    createRateLimiter({ windowMs: LOOKUP_RATE_LIMIT_WINDOW_MS, max: LOOKUP_RATE_LIMIT_MAX });
-  const reportLimiter =
-    reportRateLimiter ??
-    createRateLimiter({ windowMs: REPORT_RATE_LIMIT_WINDOW_MS, max: REPORT_RATE_LIMIT_MAX });
+  app.use('/api', createApiRouter({ config, services, version: readVersion() }));
+  app.use('/api', (req, res) => {
+    res.status(404).json({ error: { code: 'NOT_FOUND', message: 'API route not found' } });
+  });
 
-  if (db) {
-    app.use(createPlayRouter({ db, feedRateLimiter: feedLimiter }));
-    // The feed router comes first so `/api/characters/recent` is not matched
-    // by the owner-only character route.
-    app.use(createFeedRouter({ db, feedRateLimiter: feedLimiter, reportRateLimiter: reportLimiter }));
-    app.use(createCreatorRouter({ db, jobRunner, uploadRateLimiter: uploadLimiter }));
-  } else {
-    // The pages stay reachable, but every data route explains that the
-    // database is unavailable.
-    app.use('/api', (req, res, next) => {
-      next(new HttpError(503, 'database_unavailable', 'The database is not available right now.'));
-    });
+  // Built SPA (public/build). In development use the Vite dev server for the client.
+  const indexFile = path.join(config.publicDir, 'index.html');
+  app.use(
+    express.static(config.publicDir, {
+      index: false,
+      setHeaders(res, filePath) {
+        const normalized = filePath.split(path.sep).join('/');
+        if (normalized.includes('/assets/')) {
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        } else if (normalized.endsWith('index.html')) {
+          res.setHeader('Cache-Control', 'no-cache');
+        }
+      },
+    }),
+  );
+  app.get(/^(?!\/api(?:\/|$)).*/, (req, res) => {
+    if (!fs.existsSync(indexFile)) {
+      res
+        .status(503)
+        .type('text/plain')
+        .send('Client build not found. Run "npm run build" (or use "npm run dev:client" during development).');
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-cache');
+    res.sendFile(indexFile);
+  });
+
+  // Central error handler.
+  // eslint-disable-next-line no-unused-vars
+  app.use((error, req, res, next) => {
+    if (res.headersSent) return;
+    if (error instanceof HttpError) {
+      res.status(error.status).json({
+        error: { code: error.code, message: error.message, ...(error.details ? { details: error.details } : {}) },
+      });
+      return;
+    }
+    if (error instanceof multer.MulterError) {
+      if (error.code === 'LIMIT_FILE_SIZE') {
+        res.status(413).json({
+          error: { code: 'FILE_TOO_LARGE', message: `Image is too large (max ${Math.round(config.maxUploadBytes / (1024 * 1024))} MB)` },
+        });
+        return;
+      }
+      res.status(400).json({ error: { code: 'UPLOAD_ERROR', message: error.message } });
+      return;
+    }
+    if (error?.type === 'entity.too.large') {
+      res.status(413).json({ error: { code: 'PAYLOAD_TOO_LARGE', message: 'Request body is too large' } });
+      return;
+    }
+    if (error instanceof SyntaxError && error.status === 400) {
+      res.status(400).json({ error: { code: 'INVALID_JSON', message: 'Request body must be valid JSON' } });
+      return;
+    }
+    logger.error?.('[error]', error);
+    res.status(500).json({ error: { code: 'INTERNAL_ERROR', message: 'Something went wrong' } });
+  });
+
+  if (config.jobs.autoStart) jobService.resumePending();
+
+  function close() {
+    jobService.stop();
+    try {
+      db.close();
+    } catch {
+      // already closed
+    }
   }
 
-  app.use(createPagesRouter(buildDir ? { buildDir } : {}));
-  app.use(notFoundHandler);
-  app.use(errorHandler);
-  return app;
+  return { app, db, services, close };
 }

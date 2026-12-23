@@ -1,14 +1,8 @@
-// Phusion Passenger (Plesk Node.js hosting) loads the startup file with
-// require(), which cannot load this ESM package directly on every Node version.
-// This CommonJS wrapper dynamically imports the real ES module server and
-// starts it explicitly, because the imported module is not the process entry
-// point here.
-// In Plesk, set the Application Startup File to "server.cjs".
-import('./server.js')
-  .then(({ startServer }) => {
-    startServer();
-  })
-  .catch((error) => {
-    console.error('Failed to start application', error);
-    process.exit(1);
-  });
+// Passenger (Plesk) startup file. Loads the ESM application from server.js.
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+
+import(pathToFileURL(path.join(__dirname, 'server.js')).href).catch((error) => {
+  console.error('[draw-to-life] failed to start', error);
+  process.exit(1);
+});
